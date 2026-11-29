@@ -17,6 +17,12 @@ window.__HOUSE_FETCH=async(url,signal)=>{
  if(!url.startsWith('house-asset:'))throw Error('Invalid private resource.');
  return readPrivateAsset(url.slice('house-asset:'.length),signal);
 };
+window.__HOUSE_REFRESH_CATALOG=()=>new Promise((resolve,reject)=>{
+ const done=event=>{clearTimeout(timer);event.detail.catalog?resolve(event.detail.catalog):reject(new Error(event.detail.error||'Reload House to see the new revision.'));};
+ const timer=setTimeout(()=>{removeEventListener('house:catalog',done);reject(new Error('Reload House to see the new revision.'));},60000);
+ addEventListener('house:catalog',done,{once:true});
+ parent.postMessage({type:'house:refresh-catalog'},location.origin);
+});
 window.__HOUSE_OPEN_ARTIFACT=async(url,mime)=>{
  const preview=window.open('about:blank','_blank');if(!preview)return;
  preview.opener=null;
@@ -39,6 +45,12 @@ window.addEventListener('message', async event => {
    if(data.error)item.reject(new Error(data.error));else if(data.bytes instanceof ArrayBuffer)item.resolve(data.bytes);else item.reject(new Error('Invalid resource response.'));return;
   }
   if (data?.type === 'house:theme') { theme(data.theme); return; }
+  // A newly published catalog, fetched by the page with the key it already holds.
+  if (data?.type === 'house:catalog') {
+    if (data.catalog?.revisions?.length) window.__HOUSE_CATALOG = data.catalog;
+    dispatchEvent(new CustomEvent('house:catalog',{detail:{catalog:data.catalog,error:data.error}}));
+    return;
+  }
   if (data?.type === 'house:documents-closed') {document.getElementById('menu-toggle').focus();return;}
   if (started || data?.type !== 'house:open') return;
   if (!data.catalog && ![data.scene, data.model].every(url => typeof url === 'string' && url.startsWith(`blob:${location.origin}/`))) return;

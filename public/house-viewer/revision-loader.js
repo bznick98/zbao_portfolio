@@ -17,10 +17,12 @@ export async function createRevisionLoader(commit) {
   const response=new Response(JSON.stringify(window.__HOUSE_CATALOG||{revisions:[]}));if(!response.ok)throw Error('Revision catalog unavailable');
   const catalog=await response.json();if(!catalog.revisions?.length)return null;
   const picker=$('revision-select'), builds=$('revision-build'), status=$('revision-status');
-  const latestId=catalog.revisions.filter(r=>r.selectedBuildId).sort(byVersion).at(-1)?.revisionId||catalog.defaultRevisionId;
+  const newest=()=>catalog.revisions.filter(r=>r.selectedBuildId).sort(byVersion).at(-1)?.revisionId||catalog.defaultRevisionId;
+  let latestId=newest();
   try{localStorage.removeItem(`house-revision:${catalog.projectId}:${location.pathname}`);}catch{/* Storage is optional. */}
   let active=null,generation=0,abort,loading=false,lastReason='',lastError='';const cache=new Map();
-  for(const revision of catalog.revisions){const o=new Option(revision.revisionId,revision.revisionId);o.title=revision.title;o.disabled=!revision.selectedBuildId;picker.add(o);}
+  function fillPicker(){picker.replaceChildren();for(const revision of catalog.revisions){const o=new Option(revision.revisionId,revision.revisionId);o.title=revision.title;o.disabled=!revision.selectedBuildId;picker.add(o);}}
+  fillPicker();
   $('revision-controls').hidden=false;
   function display() {
     if(!active)return;
@@ -81,6 +83,15 @@ export async function createRevisionLoader(commit) {
       lastError=error.message;console.warn('Revision selection failed:',error.message);message('revisionError');display();return false;
     } finally {if(ticket===generation)loading=false;}
   }
+  // A revision published while the page is open (the House page sends the new catalog):
+  // list it, and switch to it when the viewer was on the newest revision.
+  addEventListener('house:catalog',event=>{
+    const next=event.detail?.catalog;if(!next?.revisions?.length)return;
+    const follow=!active||active.revisionId===latestId;
+    Object.assign(catalog,{revisions:next.revisions,defaultRevisionId:next.defaultRevisionId});
+    latestId=newest();fillPicker();
+    if(follow&&active?.revisionId!==latestId)void select(latestId);else display();
+  });
   picker.onchange=()=>{const id=picker.value;if(active)picker.value=active.revisionId;select(id);};
   builds.onchange=()=>select(active.revisionId,builds.value);
   window.addEventListener('popstate',()=>{const p=new URL(location.href).searchParams;select(p.get('revision')||latestId,p.get('build')||undefined);});

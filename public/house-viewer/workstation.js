@@ -21,7 +21,7 @@ function action(text,onclick,className){const node=el('button',text,className);n
 const ACTIVE=new Set(['received','designing','checking','publishing']);
 const STEPS={
  validating:['Checking the submission','检查提交'],inspecting:['Reading the model','读取模型'],planning:['Planning the design','规划方案'],
- trying:['Trying the changes','试做修改'],waiting:['Waiting for the owner','等待站主'],
+ trying:['Trying the changes','试做修改'],waiting:['Claude paused','Claude 暂停'],
  modeling:['Changing the model','修改模型'],freezing:['Freezing the revision','冻结版本'],building:['Building the web model','生成网页模型'],
  rendering:['Rendering comparisons','渲染对比图'],packaging:['Packaging the delivery','打包交付'],report:['Writing the report','生成报告'],
  website:['Preparing the website update','准备网站更新'],'site-check':['Testing the website','测试网站'],push:['Pushing the commit','推送提交'],
@@ -67,7 +67,8 @@ export function statusOf(state,owner,brief=false){
   case 'publishing':return [!brief&&stepText(state.step)||label('Publishing','发布中'),'active'];
   case 'published':return [label('Live','已上线'),'done'];
   case 'held':return [label('Needs your input','需要你确认'),'attention'];
-  case 'waiting':return [owner?label('Needs you in Claude','需要你在 Claude 中处理'):label('Waiting for the owner','等待站主'),'attention'];
+  // A paused session gets a few minutes to carry on, then the job ends and the edits return to Drafts.
+  case 'waiting':return owner?[label('Claude paused','Claude 暂停'),'attention']:[label('Still working','仍在处理'),'active'];
   case 'failed':return [label('Stopped','已停止'),'error'];
   default:return [state.stage,'active'];
  }
@@ -228,7 +229,8 @@ export function installWorkstation(catalog,privacy,submission){
   loading=(async()=>{try{await load();lastLoad=Date.now();}catch{online=false;}finally{loading=null;}pending=await sendable().catch(()=>({notes:[]}));paint();})();
   return loading;
  }
- function anyActive(){return [...states.values()].some(s=>s&&ACTIVE.has(s.stage));}
+ // A paused (waiting) job still resolves on its own, so keep following it too.
+ function anyActive(){return [...states.values()].some(s=>s&&(ACTIVE.has(s.stage)||s.stage==='waiting'));}
  function paintFooter(){
   const count=pending.notes.length;
   dot.dataset.tone=submitOnline?'done':'error';
@@ -243,7 +245,21 @@ export function installWorkstation(catalog,privacy,submission){
   jobsBadge.dataset.tone=attention?'attention':active?'active':'';
  }
  let lastNotes=[];
+ // When a job from this device goes live, load the new catalog in place (no reload or password)
+ // and switch to the new revision; the strip says so for a few seconds.
+ const followed=new Set();let justLive=null;
+ function followPublished(){
+  const fresh=[...states.values()].filter(s=>s?.stage==='published'&&s.version&&!followed.has(s.version)&&!catalog.revisions.some(r=>r.revisionId===s.version));
+  if(!fresh.length||!window.__HOUSE_REFRESH_CATALOG)return;
+  for(const s of fresh)followed.add(s.version);
+  const version=fresh.sort((a,b)=>(a.updated??0)-(b.updated??0)).at(-1).version;
+  window.__HOUSE_REFRESH_CATALOG().then(next=>{
+   Object.assign(catalog,next);justLive={version,at:Date.now()};
+   setTimeout(paintLive,12500);setTimeout(paint,4000);paint();
+  }).catch(e=>{panelNotice=e.message;paint();});
+ }
  function paint(){
+  followPublished();
   paintFooter();paintLive();paintStatus();
   document.dispatchEvent(new Event('house:suggestions-refresh'));
   if(modal.open)renderDialog();
@@ -262,8 +278,8 @@ export function installWorkstation(catalog,privacy,submission){
  const live=action('',()=>openDialog(false),'hs-live');live.id='house-station-live';live.hidden=true;
  const liveDot=el('span',null,'hs-spin'),liveText=el('span',null,'hs-live-text'),liveTitle=el('strong'),liveMeta=el('small'),liveBar=el('span',null,'hs-live-bar'),liveFill=el('i');
  liveText.append(liveTitle,liveMeta);liveBar.append(liveFill);live.append(liveDot,liveText,liveBar);
- const dock=panel.closest('.sg-dock');
- if(dock)dock.insertBefore(live,dock.querySelector('.sg-bar'));else document.body.append(live);
+ // Its own slim bar under the top toolbar, so it never covers the model controls, the map or the Edits button.
+ document.body.append(live);
  function featured(){
   const jobs=[...states.entries()].filter(([,s])=>s);
   const pick=test=>jobs.filter(([,s])=>test(s)).sort((a,b)=>(b[1].updated??0)-(a[1].updated??0))[0];
@@ -273,20 +289,26 @@ export function installWorkstation(catalog,privacy,submission){
  function jobStart(state){return state?.history?.[0]?.at??state?.receivedAt??state?.updated;}
  function paintLive(){
   // The panel's own status bar shows the same thing while it is open.
+  if(panel.hidden&&justLive&&Date.now()-justLive.at<12000){
+   live.hidden=false;live.dataset.tone='done';liveBar.hidden=true;
+   liveTitle.textContent=label(`Revision ${justLive.version} is live`,`版本 ${justLive.version} 已上线`);
+   liveMeta.textContent=window.__walkthrough?.revisions?.getState()?.revisionId===justLive.version?label('Showing it now','正在显示新版本'):label('Pick it from the revision menu','可在版本菜单中选择');
+   return;
+  }
   const entry=panel.hidden?featured():null;
   live.hidden=!entry;if(!entry)return;
-  const [,state]=entry,running=ACTIVE.has(state.stage),progress=progressOf(state);
+  const [,state]=entry,running=ACTIVE.has(state.stage)||(state.stage==='waiting'&&!owner),progress=progressOf(state);
   live.dataset.tone=running?'active':'attention';
   const count=state.outcomes?.length??records().find(r=>r.job===entry[0])?.notes?.length??0;
   if(state.stage==='received'){liveTitle.textContent=statusOf(state,!!owner)[0];}
-  else if(running){liveTitle.textContent=stepText(state.step)||statusOf(state,!!owner)[0];}
-  else if(state.stage==='waiting')liveTitle.textContent=owner?label('Claude needs you — open the session','Claude 需要你处理，请打开会话'):label('Claude is waiting for the owner','Claude 在等站主');
+  else if(running&&state.stage!=='waiting'){liveTitle.textContent=stepText(state.step)||statusOf(state,!!owner)[0];}
+  else if(state.stage==='waiting')liveTitle.textContent=owner?label('Claude paused — open the session','Claude 暂停了，可打开会话'):label('Still working','仍在处理');
   else liveTitle.textContent=state.stage==='review'?(owner?label(`Revision ${state.version} is built and going live`,`版本 ${state.version} 已建好，正在上线`):label(`Revision ${state.version} is built and going live`,`版本 ${state.version} 已建好，正在上线`)):label('A job needs your input','有任务需要你确认');
   const parts=[];
-  if(running&&state.stage!=='received')parts.push(label(`Step ${progress.index} of ${progress.total}`,`第 ${progress.index}/${progress.total} 步`));
+  if(running&&!['received','waiting'].includes(state.stage))parts.push(label(`Step ${progress.index} of ${progress.total}`,`第 ${progress.index}/${progress.total} 步`));
   if(running)parts.push(duration(Date.now()-jobStart(state)));
   if(count)parts.push(label(`${count} edit${count>1?'s':''}`,`${count} 条修改`));
-  if(state.message&&(running||state.stage==='waiting'))parts.unshift(state.message);
+  if(state.message&&(ACTIVE.has(state.stage)||(owner&&state.stage==='waiting')))parts.unshift(state.message);
   liveMeta.textContent=parts.join(' · ');
   liveBar.hidden=!running;liveFill.style.width=Math.round(progress.fraction*100)+'%';
   live.setAttribute('aria-label',liveTitle.textContent+'. '+liveMeta.textContent);
@@ -377,9 +399,11 @@ export function installWorkstation(catalog,privacy,submission){
  async function sendFromPanel(){
   if(panelSending)return;
   panelNotice='';
-  try{await submit();panelNotice=label('Sent. Each edit shows its progress below.','已发送。每条修改的进度显示在下方。');}
+  let sent=false;
+  try{await submit();sent=true;panelNotice=label('Sent. Progress shows at the top; the new revision opens here when it is live.','已发送。进度显示在顶部，新版本上线后会在这里打开。');}
   catch(e){panelNotice=e.message;}
   finally{panelSending='';await refresh(true);}
+  if(sent&&!panel.hidden)document.getElementById('suggestions-close')?.click();
  }
 
  // ---- Status bar at the top of the Edits panel ----
@@ -416,8 +440,9 @@ export function installWorkstation(catalog,privacy,submission){
     const meter=el('div',null,'hs-bar');const fill=el('i');fill.style.width=Math.round(fraction*100)+'%';meter.append(fill);nodes.push(meter);
     if(state.message)nodes.push(el('p',state.message,'hs-claude'));
    }else if(state.stage==='waiting'){
-    head.append(el('strong',owner?label('Claude needs you','Claude 需要你处理'):label('Claude is waiting for the owner','Claude 在等站主')));nodes.push(head);
-    if(state.reason)nodes.push(el('p',state.reason));
+    head.append(el('strong',owner?label('Claude paused','Claude 暂停'):label('Still working','仍在处理')));nodes.push(head);
+    nodes.push(el('p',label('If Claude does not carry on within a few minutes, the job ends and these edits come back to Drafts to send again.','如果 Claude 几分钟内没有继续，任务会结束，这些修改会退回草稿，可以重新发送。'),'hs-muted'));
+    if(owner&&state.reason)nodes.push(el('p',state.reason));
    }else if(state.stage==='review'){
     const built=(state.outcomes||[]).filter(o=>o.status==='built'),held=(state.outcomes||[]).filter(o=>o.status!=='built');
     head.append(el('strong',label(`Revision ${state.version} is ready`,`版本 ${state.version} 已建好`)),
@@ -437,7 +462,7 @@ export function installWorkstation(catalog,privacy,submission){
      }
     }
    }else if(state.stage==='published'){
-    head.append(el('strong',label(`Revision ${state.version} is live on zbao.art`,`版本 ${state.version} 已在 zbao.art 上线`)),el('small',label('Reload House to see it.','重新打开 House 即可看到。'),'hs-muted'));nodes.push(head);
+    head.append(el('strong',label(`Revision ${state.version} is live on zbao.art`,`版本 ${state.version} 已在 zbao.art 上线`)),el('small',!catalog.revisions.some(r=>r.revisionId===state.version)?label('Loading it…','正在载入…'):window.__walkthrough?.revisions?.getState()?.revisionId===state.version?label('Showing it now','正在显示'):label('In the revision menu','在版本菜单中'),'hs-muted'));nodes.push(head);
    }else if(state.stage==='held'){
     head.append(el('strong',label('Nothing could be built yet','暂时没有可以建的修改')));nodes.push(head);
     if(state.reason)nodes.push(el('p',state.reason,'hs-muted'));

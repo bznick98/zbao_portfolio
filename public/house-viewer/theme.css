@@ -96,8 +96,9 @@ progress { accent-color:var(--ink); height:3px; }
 :root[data-theme=light] .hs-count[data-tone=attention] { color:#9c4a2b; }
 @media(max-width:520px) { .hs-timeline { grid-template-columns:repeat(4,1fr); row-gap:8px; } .house-station { padding:0 14px 14px; } }
 
-/* Live job strip above the Edits button. */
-.hs-live { pointer-events:auto; box-sizing:border-box; width:100%; display:grid; grid-template-columns:auto 1fr; align-items:center; gap:2px 10px; padding:8px 12px 9px; text-align:start; font:inherit; color:var(--ink); background:var(--panel); border:1px solid var(--line); border-radius:12px; box-shadow:0 3px 14px #0003; cursor:pointer; }
+/* Live job strip: a slim bar under the top toolbar, clear of the model controls, map and Edits button. */
+.hs-live { position:fixed; z-index:7; top:calc(68px + env(safe-area-inset-top)); left:50%; transform:translateX(-50%); width:min(420px,calc(100vw - 32px));
+  pointer-events:auto; box-sizing:border-box; display:grid; grid-template-columns:auto 1fr; align-items:center; gap:2px 10px; padding:8px 12px 9px; text-align:start; font:inherit; color:var(--ink); background:var(--panel); border:1px solid var(--line); border-radius:12px; box-shadow:0 3px 14px #0003; cursor:pointer; }
 .hs-live[hidden] { display:none; }
 .hs-live:hover { background:color-mix(in srgb,var(--panel) 85%,var(--ink)); }
 .hs-live[data-tone=attention] { border-color:#b4602f; }
@@ -106,6 +107,9 @@ progress { accent-color:var(--ink); height:3px; }
 .hs-live-text small { font-size:11px; color:var(--muted); font-variant-numeric:tabular-nums; }
 .hs-spin { width:10px; height:10px; border-radius:50%; background:#d39a4c; box-shadow:0 0 0 0 #d39a4c88; animation:hs-pulse 1.6s ease-out infinite; }
 .hs-live[data-tone=attention] .hs-spin { background:#b4602f; animation:none; }
+.hs-live[data-tone=done] .hs-spin { background:#4f9a6b; animation:none; }
+.hs-live[data-tone=done] { border-color:#4f9a6b; }
+@media(max-width:700px) { .hs-live { top:calc(64px + env(safe-area-inset-top)); padding:6px 10px 7px; } }
 @keyframes hs-pulse { 0% { box-shadow:0 0 0 0 #d39a4c88; } 80%,100% { box-shadow:0 0 0 8px #d39a4c00; } }
 .hs-live-bar { grid-column:1 / -1; height:3px; margin-top:5px; border-radius:2px; background:color-mix(in srgb,var(--ink) 14%,transparent); overflow:hidden; }
 .hs-live-bar[hidden] { display:none; }
