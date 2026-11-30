@@ -9,6 +9,7 @@ export type HouseAssets = {
   submission?: {token:string; key:CryptoKey; buildAccess:string} | null;
   suggestionKey: CryptoKey; scene?: string; model?: string; catalog?: unknown;
   readAsset?: (id: string, signal: AbortSignal) => Promise<ArrayBuffer>;
+  refreshCatalog?: () => Promise<unknown>;
   dispose: () => void;
 };
 export class HousePasswordError extends Error {}
@@ -32,7 +33,7 @@ export async function unlockHouse(password: string, signal: AbortSignal, status:
   status('Checking password…');
   const response = await fetch(`${assetBase}release.json`, {signal,cache:'no-cache'});
   if (!response.ok) throw new Error('The house is unavailable. Please try again.');
-  const manifest: Manifest = await response.json();
+  let manifest: Manifest = await response.json();
   if (!validManifest(manifest)) throw new Error('The house release could not be read. Please refresh.');
   let key: CryptoKey | null = await deriveHouseKey(password,manifest.salt);
 
@@ -79,7 +80,22 @@ export async function unlockHouse(password: string, signal: AbortSignal, status:
     if (manifest.schema===2) {
       const catalog = JSON.parse(new TextDecoder().decode(first));
       if (catalog.schema!==1 || !Array.isArray(catalog.revisions) || !catalog.revisions.length) throw new Error('The house catalog could not be read.');
-      return {suggestionKey,submission,catalog,readAsset:async(id,requestSignal)=>{
+      // A revision published while House is open: the release keeps its salt and build ID, so the
+      // key already held opens the new catalog and its assets without asking for the password again.
+      const refreshCatalog=async()=>{
+        if (closed) throw new DOMException('House is locked','AbortError');
+        const latest = await fetch(`${assetBase}release.json`,{cache:'no-store'});
+        if (!latest.ok) throw new Error('The house is unavailable. Please try again.');
+        const next: Manifest = await latest.json();
+        if (!validManifest(next) || next.schema!==2 || next.buildId!==manifest.buildId || next.salt.join()!==manifest.salt.join()) throw new Error('Reload House to see the new revision.');
+        const previous = manifest; manifest = next;
+        try {
+          const updated = JSON.parse(new TextDecoder().decode(await read('catalog')));
+          if (updated.schema!==1 || !Array.isArray(updated.revisions) || !updated.revisions.length) throw new Error('The house catalog could not be read.');
+          return updated;
+        } catch (error) { manifest = previous; throw error; }
+      };
+      return {suggestionKey,submission,catalog,refreshCatalog,readAsset:async(id,requestSignal)=>{
         if (!/^asset-[a-f0-9]{64}$/.test(id)) throw new Error('Unknown house resource.');
         try {return await read(id,requestSignal);}
         catch(error){if(error instanceof DOMException&&error.name==='OperationError')throw new Error('The house files could not be verified. Please refresh and try again.');throw error;}
