@@ -7,6 +7,7 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
+    "gallery:curate": "node scripts/curate-gallery.mjs",
     "house:import": "node scripts/import-house.mjs",
     "house:designs": "node scripts/import-house-documents.mjs",
     "typecheck": "tsc --noEmit",
