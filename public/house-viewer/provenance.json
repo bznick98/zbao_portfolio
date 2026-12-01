@@ -17,7 +17,7 @@
     "wall-surfaces.js": "ef33893d79a135d079893ddd91042dab4783bd4bd88487df2630e6ff4699d390",
     "dimensions.css": "b0541ebdc0718ad456f434ddcec2a81f57bb0b3f045596aed7e62d84928f88bd",
     "plan-map.js": "0ee8f7bf5942280069895ed7df5fe7e85c1b23ff0e8b8c77e09540c86a9ebaad",
-    "revision-loader.js": "fc79328fe72b20b569c2fec32365f030fec43064f9b1220d83883f441c11ed4a",
+    "revision-loader.js": "303ec5c7abab1c55288ceed4be5e00116b4786bd0515829ff232c7174837a287",
     "revision-state.js": "3066408dcc049f1aade47ca4820c002a1cab3271e56e649e6e7a1f2d8f4da26f",
     "revisions.css": "9a227ff98134e7decf645489ef64c260113316e0428d7ca7979848af9c0ede49",
     "model-teleport.js": "38d9f6e89dcdc6e8738d1193d332286c5bb3869fe41ab73815d9417be10a5b25",
@@ -37,7 +37,8 @@
     "3bd0285b53c7fc85",
     "6b76be085898c385",
     "8bb863cb680f8d39",
-    "5a408d17b7bc290b"
+    "5a408d17b7bc290b",
+    "9556038bdfe9c5bd"
   ],
   "sourceMaterialsPreserved": true,
   "additionalDeliveries": {
@@ -80,6 +81,11 @@
       "deliveryId": "interactive-67e447417bc2",
       "buildId": "5a408d17b7bc290b",
       "manifestSha256": "981aedd4d58641270d63711a32559fa10a0619ad5914a8eca768c23f4c118e88"
+    },
+    "0.15": {
+      "deliveryId": "interactive-9c0b6f4e02e3",
+      "buildId": "9556038bdfe9c5bd",
+      "manifestSha256": "4364ee4320c7eefeed6a7d34e677cb83331dce90532ca294010b302c9c5d8f0e"
     }
   }
 }
