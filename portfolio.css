@@ -103,27 +103,45 @@
   .gallery-wordmark span { margin-top: 0; }
 }
 .gallery-print figcaption, .photo-viewer figcaption, .gallery-more { font: 400 .84rem/1.45 Rubik, "PingFang SC", "Microsoft YaHei", "Yuji Boku", system-ui, sans-serif; }
+/* Registered so getComputedStyle reports pixels: pages/Home.tsx lays the rows out from these. */
+@property --gallery-row { syntax: '<length>'; inherits: true; initial-value: 240px; }
+@property --gallery-gap-x { syntax: '<length>'; inherits: true; initial-value: 16px; }
+@property --gallery-gap-y { syntax: '<length>'; inherits: true; initial-value: 32px; }
+@property --gallery-caption { syntax: '<length>'; inherits: true; initial-value: 28px; }
 .photo-sequence {
-  --row-height: clamp(11rem, 32vw, 25rem);
-  display: flex; flex-wrap: wrap; align-items: flex-start;
-  gap: clamp(1.5rem, 3.5vw, 3.5rem) clamp(.55rem, 1.4vw, 1.5rem);
+  --gallery-row: clamp(11rem, 32vw, 25rem);
+  --gallery-gap-x: clamp(.55rem, 1.4vw, 1.5rem);
+  --gallery-gap-y: clamp(1.5rem, 3.5vw, 3.5rem);
+  --gallery-caption: calc(.55rem + .84rem * 1.45);
+  --gallery-flow: 1.2s cubic-bezier(.65, 0, .35, 1);
+  position: relative;
 }
-/* Both the basis and extra space follow the native ratio, so each row fills the two outer edges. */
-.gallery-print { flex: calc(100 * var(--ratio)) 1 calc(var(--row-height) * var(--ratio)); min-width: 0; }
+/* Each print is placed by the layout in lib/gallery-layout.mjs: a translate for its place, a width and an image height. */
+.gallery-print { position: absolute; top: 0; left: 0; }
 .gallery-more { text-align: center; margin-top: clamp(2rem, 5vw, 5rem); }
 .gallery-more a { text-decoration: underline; text-underline-offset: .2em; }
 .gallery-print figcaption a:hover { text-decoration: underline; }
-.gallery-print figcaption { margin-top: .55rem; opacity: .76; }
+/* One line, so every row has the same caption space whatever the frame widths. */
+.gallery-print figcaption {
+  height: calc(var(--gallery-caption) - .55rem); margin-top: .55rem; opacity: .76;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
 .photo-sequence[aria-busy="true"] { min-height: 100svh; }
-/* The frame keeps the first photograph's proportions; later ones are chosen to match within 6%. */
-.photo-tile { position: relative; display: block; width: 100%; aspect-ratio: var(--ratio); overflow: hidden; cursor: zoom-in; }
+.photo-tile { position: relative; display: block; width: 100%; overflow: hidden; cursor: zoom-in; }
+/* Every photograph is cropped to its frame, so a frame changing shape never stretches what it holds. */
 .photo-tile img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .photo-viewer img { display: block; width: 100%; height: auto; }
 .photo-tile[aria-expanded="true"] img { visibility: hidden; }
-/* A replacement develops over the print it replaces: a slow fade with a slight settle in scale. */
-.photo-tile img.is-arriving { animation: print-arrive 1.6s cubic-bezier(.22,.72,.2,1) both; }
-.gallery-print figcaption.is-arriving { animation: caption-arrive .8s .6s ease both; }
-@keyframes print-arrive { from { opacity: 0; transform: scale(1.04); } }
+@media (prefers-reduced-motion: no-preference) {
+  /* After a photograph changes, every frame glides to its new place and size together. */
+  .photo-sequence.is-flowing { transition: height var(--gallery-flow); }
+  .photo-sequence.is-flowing .gallery-print { transition: transform var(--gallery-flow), width var(--gallery-flow); }
+  .photo-sequence.is-flowing .photo-tile { transition: height var(--gallery-flow); }
+  /* The new photograph fades in over the old one while its frame takes on the new shape. */
+  .photo-tile img.is-arriving { animation: print-arrive 1.2s ease both; }
+  .gallery-print figcaption.is-arriving { animation: caption-arrive .6s .6s ease both; }
+}
+@keyframes print-arrive { from { opacity: 0; } }
 @keyframes caption-arrive { from { opacity: 0; } }
 .photo-tile:focus-visible, .photo-close:focus-visible { outline: 2px solid currentColor; outline-offset: 4px; }
 
