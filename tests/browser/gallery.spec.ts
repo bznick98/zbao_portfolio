@@ -4,7 +4,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 const snapshot: { src: string; width: number; height: number; alt: string; description: string; published: string }[] =
   JSON.parse(readFileSync(new URL('../../data/unsplash-snapshot.json', import.meta.url), 'utf8'));
 
-// A live draw of 30 in two shapes, so every visible print has same-shape replacements waiting.
+// A live draw of 30 in two shapes, so every print has same-shape replacements waiting.
 const draw = (round: number) => Array.from({ length: 30 }, (_, i) => {
   const [width, height] = i % 3 ? [1500, 1000] : [1000, 1500];
   const id = `live-${round}-${i}`;
@@ -49,7 +49,28 @@ test('every visit draws 15 live prints from a fresh set of 30', async ({ page })
   expect(draws()).toBe(2);
 });
 
-test('a visible print develops into a same-shape photograph without moving any frame', async ({ page }) => {
+test('on a phone every print takes its turn without the reader scrolling, and the cycle carries on', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.clock.install();
+  await serveLiveDraws(page);
+  await page.goto('/');
+  const current = page.locator('.photo-tile img:not([aria-hidden])');
+  await expect(current).toHaveCount(15);
+  const alts = () => current.evaluateAll((images: HTMLImageElement[]) => images.map(img => img.alt));
+  let shown = await alts();
+  const changes: number[] = Array(15).fill(0);
+  for (let turn = 0; turn < 16; turn++) {
+    await page.clock.runFor(turn ? 4000 : 5000);
+    await expect.poll(async () => (await alts()).filter((alt, i) => alt !== shown[i]).length).toBe(1);
+    const now = await alts();
+    now.forEach((alt, i) => { if (alt !== shown[i]) changes[i]++; });
+    shown = now;
+  }
+  expect([...changes].sort()).toEqual([...Array(14).fill(1), 2]);
+  expect(await page.evaluate(() => window.scrollY)).toBe(0);
+});
+
+test('a print develops into a same-shape photograph without moving any frame', async ({ page }) => {
   await page.clock.install();
   await serveLiveDraws(page);
   await page.goto('/');

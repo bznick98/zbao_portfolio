@@ -2,10 +2,11 @@ import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { PhotoViewer, type PhotoSelection } from '../components/PhotoViewer';
 import { GALLERY_VISIBLE, loadGallery, unsplashProfile, type GalleryPhoto } from '../data/gallery';
 
-// One visible print changes at a time, every few seconds, and only into a photograph of nearly the
-// same shape: each frame keeps its proportions, so rows never reflow while someone is looking.
-const FIRST_CHANGE = 7000;
-const CHANGE_EVERY = 6000;
+// Every few seconds one print changes, wherever the reader has scrolled. Prints take turns in a
+// shuffled cycle, so each of the 15 changes about once a minute and none is skipped. A print only
+// changes into a photograph of nearly the same shape: frames keep their proportions and rows never reflow.
+const FIRST_CHANGE = 5000;
+const CHANGE_EVERY = 4000;
 const SHAPE_TOLERANCE = 0.06;
 
 interface Slot { ratio: number; photo: GalleryPhoto; changes: number }
@@ -25,15 +26,19 @@ export function Home() {
   const [source, setSource] = useState<'live' | 'backup'>();
   const [selection, setSelection] = useState<PhotoSelection | null>(null);
   const prints = useRef<(HTMLElement | null)[]>([]);
-  const state = useRef({ slots: [] as Slot[], waiting: [] as GalleryPhoto[], onScreen: new Set<number>(), last: -1, open: false });
+  const state = useRef({ slots: [] as Slot[], waiting: [] as GalleryPhoto[], turns: [] as number[], open: false });
   state.current.open = !!selection;
 
   useEffect(() => {
     let alive = true;
     loadGallery().then(result => {
       if (!alive) return;
-      const shown = result.photos.slice(0, GALLERY_VISIBLE);
-      state.current.waiting = result.photos.slice(GALLERY_VISIBLE);
+      // Photographs with a same-shape partner in the draw go up first, so every frame can change.
+      const { photos } = result;
+      const partnered = (photo: GalleryPhoto) => photos.some(other => other !== photo && fits(other, photo.width / photo.height));
+      const ordered = [...photos.filter(partnered), ...photos.filter(photo => !partnered(photo))];
+      const shown = ordered.slice(0, GALLERY_VISIBLE);
+      state.current.waiting = ordered.slice(GALLERY_VISIBLE);
       setSource(result.source);
       setSlots(shown.map(photo => ({ ratio: photo.width / photo.height, photo, changes: 0 })));
     });
@@ -42,32 +47,25 @@ export function Home() {
 
   useEffect(() => { if (slots) state.current.slots = slots; }, [slots]);
 
-  // Which prints are actually on screen; the others are left alone.
-  useEffect(() => {
-    if (!slots?.length) return;
-    const onScreen = state.current.onScreen;
-    const observer = new IntersectionObserver(entries => {
-      for (const entry of entries) {
-        const index = prints.current.indexOf(entry.target as HTMLElement);
-        if (entry.isIntersecting) onScreen.add(index); else onScreen.delete(index);
-      }
-    }, { threshold: 0.6 });
-    prints.current.forEach(print => print && observer.observe(print));
-    return () => { observer.disconnect(); onScreen.clear(); };
-  }, [slots?.length]);
-
   useEffect(() => {
     if (!slots?.length) return;
     let busy = false;
+    // The next prints in line; a fresh shuffle starts when the cycle runs out, never with the print just changed.
+    function nextTurns(count: number, last?: number) {
+      const order = shuffled(Array.from({ length: count }, (_, i) => i));
+      if (order.length > 1 && order[0] === last) order.push(order.shift()!);
+      return order;
+    }
     async function change() {
       const now = state.current;
       if (busy || now.open || document.hidden || reducedMotion() || !now.waiting.length) return;
-      const candidates = shuffled([...now.onScreen]).filter(index =>
-        index !== now.last && !prints.current[index]?.matches(':hover, :focus-within'));
-      for (const index of candidates) {
+      if (!now.turns.length) now.turns = nextTurns(now.slots.length);
+      // A hovered or focused print keeps its place in line; one with nothing of its shape waiting sits this cycle out.
+      for (const index of [...now.turns]) {
         const slot = now.slots[index];
         const next = slot && now.waiting.find(photo => fits(photo, slot.ratio));
-        if (!next) continue;
+        if (!next) { now.turns = now.turns.filter(turn => turn !== index); continue; }
+        if (prints.current[index]?.matches(':hover, :focus-within')) continue;
         busy = true;
         try {
           await ready(next);
@@ -78,7 +76,8 @@ export function Home() {
         // Least recently shown photographs come back first.
         if (now.open || now.slots[index] !== slot) return;
         now.waiting = [...now.waiting.filter(photo => photo !== next), slot.photo];
-        now.last = index;
+        now.turns = now.turns.filter(turn => turn !== index);
+        if (!now.turns.length) now.turns = nextTurns(now.slots.length, index);
         setSlots(current => current && current.map((s, i) => i === index ? { ...s, photo: next, changes: s.changes + 1 } : s));
         return;
       }
