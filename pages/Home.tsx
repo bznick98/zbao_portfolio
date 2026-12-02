@@ -1,18 +1,20 @@
-import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { PhotoViewer, type PhotoSelection } from '../components/PhotoViewer';
 import { GALLERY_VISIBLE, loadGallery, unsplashProfile, type GalleryPhoto } from '../data/gallery';
+import { justify, type Box, type Metrics } from '../lib/gallery-layout.mjs';
+import { commitChange, discardPhoto, planChange, startRotation, type Rotation, type TurnStatus } from '../lib/gallery-rotation.mjs';
 
-// One visible print changes at a time, every few seconds, and only into a photograph of nearly the
-// same shape: each frame keeps its proportions, so rows never reflow while someone is looking.
-const FIRST_CHANGE = 7000;
-const CHANGE_EVERY = 6000;
-const SHAPE_TOLERANCE = 0.06;
-
-interface Slot { ratio: number; photo: GalleryPhoto; changes: number }
+// Three separate parts:
+//  - lib/gallery-rotation.mjs decides which print changes next and into which photograph;
+//  - lib/gallery-layout.mjs turns the photographs' proportions into justified rows;
+//  - this page renders those rows and lets CSS glide every frame to its new place and size.
+// Every few seconds one print changes, into a photograph of any shape. Its row re-justifies and the
+// rows after it reflow, while both photographs stay cropped to the moving frame, never stretched.
+// Prints above the screen sit their turn out so that nothing the reader is looking at is pushed away.
+const FIRST_CHANGE = 4000;
+const CHANGE_EVERY = 4000;
 
 const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-const fits = (photo: GalleryPhoto, ratio: number) => Math.abs(photo.width / photo.height / ratio - 1) <= SHAPE_TOLERANCE;
-const shuffled = <T,>(items: T[]) => items.map(item => [Math.random(), item] as const).sort((a, b) => a[0] - b[0]).map(([, item]) => item);
 
 async function ready(photo: GalleryPhoto) {
   const image = new Image();
@@ -20,84 +22,113 @@ async function ready(photo: GalleryPhoto) {
   await image.decode();
 }
 
+// Sizes live in CSS as registered custom properties, so the browser resolves them to pixels for us.
+function readMetrics(sequence: HTMLElement): Metrics {
+  const style = getComputedStyle(sequence);
+  const px = (name: string, fallback: number) => {
+    const value = parseFloat(style.getPropertyValue(name));
+    return Number.isFinite(value) ? value : fallback;
+  };
+  return {
+    width: sequence.clientWidth,
+    rowHeight: px('--gallery-row', 240),
+    gapX: px('--gallery-gap-x', 16),
+    gapY: px('--gallery-gap-y', 32),
+    caption: px('--gallery-caption', 28),
+  };
+}
+
+const sameMetrics = (a: Metrics | null, b: Metrics) =>
+  !!a && (Object.keys(b) as (keyof Metrics)[]).every(key => Math.abs(a[key] - b[key]) < 0.5);
+
 export function Home() {
-  const [slots, setSlots] = useState<Slot[] | null>(null);
+  const [slots, setSlots] = useState<GalleryPhoto[] | null>(null);
   const [source, setSource] = useState<'live' | 'backup'>();
+  const [metrics, setMetrics] = useState<Metrics | null>(null);
+  // True after a photograph changes, so the layout animates; false after a resize, so it snaps.
+  const [flowing, setFlowing] = useState(false);
   const [selection, setSelection] = useState<PhotoSelection | null>(null);
+  const sequence = useRef<HTMLDivElement>(null);
   const prints = useRef<(HTMLElement | null)[]>([]);
-  const state = useRef({ slots: [] as Slot[], waiting: [] as GalleryPhoto[], onScreen: new Set<number>(), last: -1, open: false });
-  state.current.open = !!selection;
+  const model = useRef<{ rotation: Rotation<GalleryPhoto> | null; open: boolean }>({ rotation: null, open: false });
+  model.current.open = !!selection;
 
   useEffect(() => {
     let alive = true;
     loadGallery().then(result => {
       if (!alive) return;
-      const shown = result.photos.slice(0, GALLERY_VISIBLE);
-      state.current.waiting = result.photos.slice(GALLERY_VISIBLE);
+      model.current.rotation = startRotation(result.photos, GALLERY_VISIBLE);
       setSource(result.source);
-      setSlots(shown.map(photo => ({ ratio: photo.width / photo.height, photo, changes: 0 })));
+      setSlots(model.current.rotation.slots);
     });
     return () => { alive = false; };
   }, []);
 
-  useEffect(() => { if (slots) state.current.slots = slots; }, [slots]);
+  useLayoutEffect(() => {
+    const element = sequence.current!;
+    let last: Metrics | null = null;
+    // The observer also fires while the gallery's own height animates; only a new width or sizing is a resize.
+    const measure = () => {
+      const next = readMetrics(element);
+      if (sameMetrics(last, next)) return;
+      last = next;
+      setMetrics(next);
+      setFlowing(false);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
 
-  // Which prints are actually on screen; the others are left alone.
-  useEffect(() => {
-    if (!slots?.length) return;
-    const onScreen = state.current.onScreen;
-    const observer = new IntersectionObserver(entries => {
-      for (const entry of entries) {
-        const index = prints.current.indexOf(entry.target as HTMLElement);
-        if (entry.isIntersecting) onScreen.add(index); else onScreen.delete(index);
-      }
-    }, { threshold: 0.6 });
-    prints.current.forEach(print => print && observer.observe(print));
-    return () => { observer.disconnect(); onScreen.clear(); };
-  }, [slots?.length]);
+  const layout = useMemo(() => slots && metrics && metrics.width > 0
+    ? justify(slots.map(photo => photo.width / photo.height), metrics) : null, [slots, metrics]);
 
+  const loaded = !!slots;
   useEffect(() => {
-    if (!slots?.length) return;
+    if (!loaded) return;
     let busy = false;
+    const status = (index: number): TurnStatus => {
+      const print = prints.current[index];
+      if (!print) return 'skip';
+      if (print.matches(':hover, :focus-within')) return 'wait';
+      return print.getBoundingClientRect().bottom < 0 ? 'skip' : 'ready';
+    };
     async function change() {
-      const now = state.current;
-      if (busy || now.open || document.hidden || reducedMotion() || !now.waiting.length) return;
-      const candidates = shuffled([...now.onScreen]).filter(index =>
-        index !== now.last && !prints.current[index]?.matches(':hover, :focus-within'));
-      for (const index of candidates) {
-        const slot = now.slots[index];
-        const next = slot && now.waiting.find(photo => fits(photo, slot.ratio));
-        if (!next) continue;
-        busy = true;
-        try {
-          await ready(next);
-        } catch {
-          now.waiting = now.waiting.filter(photo => photo !== next);
-          return;
-        } finally { busy = false; }
-        // Least recently shown photographs come back first.
-        if (now.open || now.slots[index] !== slot) return;
-        now.waiting = [...now.waiting.filter(photo => photo !== next), slot.photo];
-        now.last = index;
-        setSlots(current => current && current.map((s, i) => i === index ? { ...s, photo: next, changes: s.changes + 1 } : s));
+      const now = model.current;
+      if (busy || !now.rotation || now.open || document.hidden || reducedMotion()) return;
+      const plan = planChange(now.rotation, status);
+      now.rotation = plan.rotation;
+      const { change } = plan;
+      if (!change) return;
+      busy = true;
+      try {
+        await ready(change.photo);
+      } catch {
+        now.rotation = discardPhoto(now.rotation, change.photo);
         return;
-      }
+      } finally { busy = false; }
+      if (now.open || status(change.index) !== 'ready') return;
+      now.rotation = commitChange(now.rotation, change);
+      setFlowing(true);
+      setSlots(now.rotation.slots);
     }
     let timer = window.setTimeout(function tick() {
       void change();
       timer = window.setTimeout(tick, CHANGE_EVERY);
     }, FIRST_CHANGE);
     return () => window.clearTimeout(timer);
-  }, [slots?.length]);
+  }, [loaded]);
 
   return (
     <section className="home-gallery" aria-label="Photography by Zongnan Bao" data-gallery-source={source}>
       <h1 className="gallery-wordmark" aria-label="Zongnan Bao"><span>zongnan</span><span>BAo</span></h1>
-      <div className="photo-sequence" aria-busy={!slots}>
-        {slots?.map((slot, index) => (
-          <GalleryPrint key={index} slot={slot} eager={index < 2} first={index === 0}
+      <div ref={sequence} className={flowing ? 'photo-sequence is-flowing' : 'photo-sequence'} aria-busy={!layout}
+        style={layout ? { height: layout.height } : undefined}>
+        {layout && slots?.map((photo, index) => (
+          <GalleryPrint key={index} photo={photo} box={layout.boxes[index]} eager={index < 2} first={index === 0}
             ref={element => { prints.current[index] = element; }}
-            expanded={selection?.photo === slot.photo}
+            expanded={selection?.photo === photo}
             onOpen={(photo, origin) => setSelection({ photo, origin })} />
         ))}
       </div>
@@ -108,7 +139,8 @@ export function Home() {
 }
 
 interface PrintProps {
-  slot: Slot;
+  photo: GalleryPhoto;
+  box: Box;
   eager: boolean;
   first: boolean;
   expanded: boolean;
@@ -116,27 +148,32 @@ interface PrintProps {
   onOpen: (photo: GalleryPhoto, origin: HTMLButtonElement) => void;
 }
 
-function GalleryPrint({ slot, eager, first, expanded, ref, onOpen }: PrintProps) {
-  const { photo, ratio, changes } = slot;
+function GalleryPrint({ photo, box, eager, first, expanded, ref, onOpen }: PrintProps) {
   // The outgoing photograph stays underneath, fully opaque, until the new one has faded in over it.
+  // Both are cropped to the frame (object-fit: cover) while it moves, so any change of shape stays undistorted.
   const [layers, setLayers] = useState([photo]);
+  const initial = useRef(photo);
   useEffect(() => { setLayers(current => current.at(-1) === photo ? current : [current.at(-1)!, photo]); }, [photo]);
+  const changed = photo !== initial.current;
 
   return (
-    <figure className="gallery-print" ref={ref} style={{ '--ratio': ratio } as CSSProperties}>
+    <figure className="gallery-print" ref={ref}
+      style={{ transform: `translate(${box.x}px, ${box.y}px)`, width: box.width } as CSSProperties}>
       <button className="photo-tile" type="button" aria-haspopup="dialog" aria-expanded={expanded}
+        style={{ height: box.height }}
         aria-label={`Enlarge ${photo.alt}`} onClick={event => onOpen(photo, event.currentTarget)}>
         {layers.map(layer => {
           const arriving = layers.length > 1 && layer === photo;
           return <img key={layer.id} src={layer.src} alt={layer === photo ? layer.alt : ''} aria-hidden={layer !== photo || undefined}
             width={layer.width} height={layer.height} className={arriving ? 'is-arriving' : undefined}
-            loading={eager ? 'eager' : 'lazy'} fetchPriority={first && !changes ? 'high' : 'auto'}
+            loading={eager ? 'eager' : 'lazy'} fetchPriority={first && !changed ? 'high' : 'auto'}
             onAnimationEnd={arriving ? () => setLayers([photo]) : undefined} />;
         })}
       </button>
-      {photo.caption && <figcaption key={photo.id} className={changes ? 'is-arriving' : undefined}>
-        <a href={`https://unsplash.com/photos/${photo.id}?utm_source=zbao_portfolio&utm_medium=referral`}>{photo.caption}</a>
-      </figcaption>}
+      <figcaption key={photo.id} className={changed ? 'is-arriving' : undefined}>
+        {photo.caption && <a href={`https://unsplash.com/photos/${photo.id}?utm_source=zbao_portfolio&utm_medium=referral`}
+          title={photo.caption}>{photo.caption}</a>}
+      </figcaption>
     </figure>
   );
 }

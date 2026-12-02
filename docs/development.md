@@ -13,7 +13,7 @@ This guide covers how the site fits together and what conventions a new page sho
 | `public/` | Static files served as-is (`/blog/…`, `/gallery/…`, `/house-viewer/…`) |
 | `theme.css`, `portfolio.css` | Tailwind theme tokens and the shared portfolio stylesheet |
 | `api/` | Vercel serverless functions. `server/` holds their shared logic and the local Vite middleware |
-| `lib/` | House encryption, release and submission helpers |
+| `lib/` | House encryption, release and submission helpers; the gallery's Unsplash, layout and rotation logic (`gallery*.mjs`) |
 | `scripts/` | House import scripts, browser checks and build-time gallery preparation |
 | `house-viewer/` | Website-specific adapters copied into `public/house-viewer/` by `npm run house:import`. Don't edit the published copy directly |
 | `tests/` | Node unit tests (`*.test.mjs`) and Playwright browser tests (`tests/browser/`) |
