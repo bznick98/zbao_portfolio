@@ -47,6 +47,18 @@ export function House({ isDarkMode }: { isDarkMode: boolean }) {
         return;
       }
       if (event.data?.type === 'house:lock') { lock(); return; }
+      if (event.data?.type === 'house:refresh-catalog') {
+        const owner=currentAssets.current;
+        if (!owner?.refreshCatalog) return;
+        owner.refreshCatalog().then(catalog=>{
+          if (owner!==currentAssets.current) return;
+          owner.catalog=catalog;
+          frame.current?.contentWindow?.postMessage({type:'house:catalog',catalog},window.location.origin);
+        }).catch(err=>{
+          if (owner===currentAssets.current) frame.current?.contentWindow?.postMessage({type:'house:catalog',error:err instanceof Error?err.message:'Reload House to see the new revision.'},window.location.origin);
+        });
+        return;
+      }
       if (event.data?.type === 'house:documents') {
         const id = event.data.revisionId;
         const catalog = currentAssets.current?.catalog as {revisions?: {revisionId:string}[]} | undefined;
