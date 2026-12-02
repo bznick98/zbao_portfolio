@@ -1,17 +1,93 @@
 import { readFileSync } from 'node:fs';
-import { expect, test, type Locator } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 
 const snapshot: { src: string; width: number; height: number; alt: string; description: string; published: string }[] =
   JSON.parse(readFileSync(new URL('../../data/unsplash-snapshot.json', import.meta.url), 'utf8'));
 
-// The offline suite uses the documented sizes of the pinned Unsplash images. The build
-// embeds these same records in dev, so browser tests need neither API credentials nor CDN access.
+// A live draw of 30 in two shapes, so every visible print has same-shape replacements waiting.
+const draw = (round: number) => Array.from({ length: 30 }, (_, i) => {
+  const [width, height] = i % 3 ? [1500, 1000] : [1000, 1500];
+  const id = `live-${round}-${i}`;
+  return { id, src: `https://images.unsplash.com/${id}?w=${width}&h=${height}`, width, height, alt: `Live photograph ${round}-${i}`, caption: `Live ${round}-${i}, 2026` };
+});
+
+// Images are drawn locally from their documented sizes, so the suite needs neither credentials nor CDN access.
 test.beforeEach(async ({ page }) => {
   await page.route('https://images.unsplash.com/**', async route => {
-    const photo = snapshot.find(p => p.src === route.request().url());
-    if (!photo) throw new Error('Unexpected image outside the snapshot');
+    const url = new URL(route.request().url());
+    const photo = snapshot.find(p => p.src === url.href)
+      ?? (url.pathname.startsWith('/live-') && { width: url.searchParams.get('w'), height: url.searchParams.get('h') });
+    if (!photo) throw new Error('Unexpected image ' + url.href);
     await route.fulfill({ contentType: 'image/svg+xml', body: `<svg xmlns="http://www.w3.org/2000/svg" width="${photo.width}" height="${photo.height}"/>` });
   });
+  // Unless a test serves a live draw, Unsplash is unreachable and the page must use the backup.
+  await page.route('**/api/gallery', route => route.fulfill({ status: 503, json: { error: 'unavailable' } }));
+});
+
+async function serveLiveDraws(page: Page) {
+  let round = 0;
+  await page.route('**/api/gallery', route => route.fulfill({ json: { source: 'live', photos: draw(++round) } }));
+  return () => round;
+}
+
+const frames = (page: Page) => page.locator('.photo-tile').evaluateAll(tiles => tiles.map(tile => {
+  const { left, top, width, height } = tile.getBoundingClientRect();
+  return [left, top, width, height].map(Math.round);
+}));
+
+test('every visit draws 15 live prints from a fresh set of 30', async ({ page }) => {
+  const draws = await serveLiveDraws(page);
+  await page.goto('/');
+  const prints = page.locator('.photo-tile img');
+  await expect(page.locator('[data-gallery-source="live"]')).toBeVisible();
+  await expect(prints).toHaveCount(15);
+  await expect(prints.first()).toHaveAttribute('alt', 'Live photograph 1-0');
+  await expectNativeFrame(prints);
+  await page.reload();
+  await expect(prints.first()).toHaveAttribute('alt', 'Live photograph 2-0');
+  await expect(prints).toHaveCount(15);
+  expect(draws()).toBe(2);
+});
+
+test('a visible print develops into a same-shape photograph without moving any frame', async ({ page }) => {
+  await page.clock.install();
+  await serveLiveDraws(page);
+  await page.goto('/');
+  const prints = page.locator('.photo-tile img:not([aria-hidden])');
+  await expect(prints).toHaveCount(15);
+  await expectNativeFrame(prints);
+  const before = await frames(page);
+  const shown = await prints.evaluateAll((images: HTMLImageElement[]) => images.map(img => img.alt));
+
+  await page.clock.runFor(7500);
+  const arriving = page.locator('.photo-tile img.is-arriving');
+  await expect(arriving).toHaveCount(1);
+  const incoming = await arriving.getAttribute('alt');
+  const print = page.locator('.gallery-print').nth(await page.locator('.photo-tile').evaluateAll(tiles =>
+    tiles.findIndex(tile => tile.querySelector('.is-arriving'))));
+  const tile = print.locator('.photo-tile');
+  expect(await tile.locator('img').count()).toBe(2); // the outgoing print stays underneath during the fade
+  expect(shown).not.toContain(incoming);
+  expect(Number(incoming!.split('-').at(-1)) % 3 === 0).toBe(await tile.evaluate(el => el.clientHeight > el.clientWidth));
+  expect(await frames(page)).toEqual(before);
+
+  await expect(arriving).toHaveCount(0);
+  await expect(tile.locator('img')).toHaveCount(1);
+  await expect(tile).toHaveAccessibleName('Enlarge ' + incoming);
+  await expect(print.locator('figcaption')).toHaveText(incoming!.replace('Live photograph', 'Live') + ', 2026');
+  expect(await frames(page)).toEqual(before);
+});
+
+test('reduced motion keeps the drawn prints still', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.clock.install();
+  await serveLiveDraws(page);
+  await page.goto('/');
+  const prints = page.locator('.photo-tile img');
+  await expect(prints).toHaveCount(15);
+  const shown = await prints.evaluateAll((images: HTMLImageElement[]) => images.map(img => img.alt));
+  await page.clock.runFor(30_000);
+  expect(await prints.evaluateAll((images: HTMLImageElement[]) => images.map(img => img.alt))).toEqual(shown);
 });
 
 async function expectNativeFrame(images: Locator) {
@@ -26,17 +102,16 @@ async function expectNativeFrame(images: Locator) {
   }
 }
 
-test('each print reserves its original proportions and keeps its source across refreshes', async ({ page }) => {
+test('when Unsplash is unavailable the backup reserves the proportions of each print and stays put across refreshes', async ({ page }) => {
   let release!: () => void;
   const slowImages = new Promise<void>(resolve => { release = resolve; });
   await page.route('https://images.unsplash.com/**', async route => { await slowImages; await route.fallback(); });
-  const replacements: string[] = [];
-  page.on('request', request => {
-    const { hostname, pathname } = new URL(request.url());
-    if (hostname === 'api.unsplash.com' || pathname === '/api/generate-captions') replacements.push(pathname);
-  });
+  const direct: string[] = [];
+  page.on('request', request => { if (new URL(request.url()).hostname === 'api.unsplash.com') direct.push(request.url()); });
   await page.goto('/', { waitUntil: 'domcontentloaded' });
   const prints = page.locator('.photo-tile img');
+  await expect(page.locator('[data-gallery-source="backup"]')).toBeAttached();
+  await expect(prints).toHaveCount(Math.min(15, snapshot.length));
   await expect(prints.first()).toBeVisible();
   const dimensions = () => prints.evaluateAll((images: HTMLImageElement[]) => images.map(img => {
     const { width, height } = img.getBoundingClientRect();
@@ -53,7 +128,7 @@ test('each print reserves its original proportions and keeps its source across r
     await expect(prints.first()).toBeVisible();
     expect(await dimensions()).toEqual(reserved);
   }
-  expect(replacements).toEqual([]);
+  expect(direct).toEqual([]); // access keys stay on the server
   const rows = await page.locator('.photo-sequence').evaluate(container => {
     const edge = container.getBoundingClientRect();
     const groups = new Map<number, DOMRect[]>();
@@ -67,7 +142,7 @@ test('each print reserves its original proportions and keeps its source across r
   });
   for (const row of rows) for (const difference of row) expect(Math.abs(difference)).toBeLessThan(1);
   const captions = page.locator('.gallery-print figcaption');
-  for (const [i, photo] of snapshot.entries()) await expect(captions.nth(i)).toHaveText(photo.description + ', ' + photo.published.slice(0, 4));
+  for (const [i, photo] of snapshot.slice(0, 15).entries()) await expect(captions.nth(i)).toHaveText(photo.description + ', ' + photo.published.slice(0, 4));
   await expect(page.locator('.gallery-more a')).toHaveAttribute('href', 'https://unsplash.com/@zbao');
   await expect(page.locator('footer a[aria-label="Unsplash"]')).toHaveAttribute('href', 'https://unsplash.com/@zbao');
   await expect(page.locator('.gallery-wordmark span')).toHaveText(['zongnan', 'BAo']);
