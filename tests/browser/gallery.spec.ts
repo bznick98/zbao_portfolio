@@ -136,8 +136,8 @@ test('a print that changes shape glides the rows into a new layout and never str
   await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
   const after = await frames(page);
   expect(after).not.toEqual(before);
-  // Rows before the changed print's row do not move.
-  const rowTop = before[index][1];
+  // The changed print may join the row of the print before it; every row above that one stays put.
+  const rowTop = before[Math.max(0, index - 1)][1];
   before.forEach((frame, i) => { if (frame[1] < rowTop) expect(after[i]).toEqual(frame); });
 });
 

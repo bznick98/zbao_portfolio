@@ -88,11 +88,13 @@ export function Home() {
   useEffect(() => {
     if (!loaded) return;
     let busy = false;
+    // A change can reflow the row of the print before it too, so both must be on or below the screen.
+    const above = (print: HTMLElement | null | undefined) => !!print && print.getBoundingClientRect().bottom < 0;
     const status = (index: number): TurnStatus => {
       const print = prints.current[index];
       if (!print) return 'skip';
       if (print.matches(':hover, :focus-within')) return 'wait';
-      return print.getBoundingClientRect().bottom < 0 ? 'skip' : 'ready';
+      return above(print) || above(prints.current[index - 1]) ? 'skip' : 'ready';
     };
     async function change() {
       const now = model.current;

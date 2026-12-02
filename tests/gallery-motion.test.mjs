@@ -32,18 +32,29 @@ test('rows meet both edges at one height each, keep every proportion, and stack 
   near(height, last.y + last.height + metrics.caption, 'height');
 });
 
+test('a print that nearly fits joins the row instead of being left alone and blown up', () => {
+  // Three landscapes fill 920 of 1000; the portrait overflows, but a slightly shorter row is closer to 200 than a lone one.
+  const { boxes } = justify([1.5, 1.5, 1.5, 2 / 3, 1.5, 1.5], metrics);
+  assert.equal(boxes[3].y, boxes[0].y);
+  near(boxes[3].height, (metrics.width - 3 * metrics.gapX) / (4.5 + 2 / 3), 'shared height');
+  // Two wide panoramas fill 970; adding the portrait would shrink the row far more than leaving it out stretches it.
+  const kept = justify([2.4, 2.4, 2 / 3, 1.5], metrics).boxes;
+  assert.notEqual(kept[2].y, kept[0].y);
+});
+
 test('a short last row stops growing near the row height and is centred instead', () => {
-  const { boxes } = justify([1.5, 1.5, 1.5, 2 / 3], metrics);
-  const lone = boxes[3];
+  const { boxes } = justify([2.4, 2.4, 2 / 3], metrics);
+  const lone = boxes[2];
   near(lone.height, metrics.rowHeight * LAST_ROW_STRETCH, 'lone height');
   near(lone.x, (metrics.width - lone.width) / 2, 'centred');
 });
 
-test('a change of shape leaves the rows before the changed print exactly where they were', () => {
+test('a change of shape leaves every row above the print before it exactly where it was', () => {
   const before = justify(ratios, metrics).boxes;
   const changed = ratios.with(6, 1.5);
   const after = justify(changed, metrics).boxes;
-  const rowStart = before.findIndex(box => box.y === before[6].y);
+  // The changed print may join the row of the print before it, but nothing above that row moves.
+  const rowStart = before.findIndex(box => box.y === before[5].y);
   assert.ok(rowStart > 0);
   assert.deepEqual(after.slice(0, rowStart), before.slice(0, rowStart));
   assert.notDeepEqual(after.slice(rowStart), before.slice(rowStart));
