@@ -1,0 +1,55 @@
+.visa-page { --rule: color-mix(in srgb, currentColor 28%, transparent); max-width: 68rem; font-family: Rubik, "PingFang SC", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif; line-height: 1.65; }
+.visa-page h2 { font-size: clamp(1.4rem, 2.4vw, 1.9rem); font-weight: 550; line-height: 1.25; margin-bottom: .5rem; }
+.visa-page h3 { font-size: 1.05rem; font-weight: 550; margin-bottom: .5rem; }
+.visa-section, .visa-form { border-top: 1px solid var(--rule); padding-block: clamp(1.75rem, 3.5vw, 2.75rem); }
+.visa-lead { max-width: 44rem; margin-bottom: 1.3rem; opacity: .82; }
+.visa-hint, .visa-error { font-size: .85rem; line-height: 1.5; }
+.visa-hint { opacity: .72; }
+.visa-error { font-weight: 550; }
+.visa-error::before { content: '✕ '; }
+
+.visa-status { padding-bottom: clamp(1.5rem, 3vw, 2.25rem); }
+.visa-check-state { font-weight: 550; }
+.visa-check-state span { font-weight: 400; opacity: .72; margin-left: .9em; }
+.visa-current { font-size: clamp(2.5rem, 7vw, 5.25rem); font-weight: 550; line-height: 1.05; letter-spacing: -.035em; margin: .6rem 0 1rem; overflow-wrap: break-word; }
+.visa-current[data-tone='good'] { color: #17734a; }
+.app-theme[data-theme='dark'] .visa-current[data-tone='good'] { color: #6fd3a0; }
+.visa-meaning { max-width: 40rem; font-size: 1.08rem; }
+.visa-facts { display: flex; flex-wrap: wrap; gap: 1rem 3rem; margin-top: 1.6rem; font-variant-numeric: tabular-nums; }
+.visa-facts dt { font-size: .85rem; opacity: .72; }
+.visa-facts dd span { opacity: .72; margin-left: .7em; }
+.visa-notice:not(:empty) { border: 1px solid currentColor; padding: .7rem 1rem; margin-bottom: 1.75rem; }
+.visa-notice[data-ok='false'] { border-style: dashed; }
+
+.visa-fields { display: grid; gap: 1.4rem 2rem; }
+.visa-field label { display: block; font-weight: 550; margin-bottom: .35rem; }
+.visa-page input, .visa-page textarea { min-height: 2.9rem; padding: .6rem .8rem; border: 1px solid color-mix(in srgb, currentColor 55%, transparent); border-radius: 0; background: transparent; color: inherit; font: inherit; }
+.visa-field input, .visa-page textarea { display: block; width: 100%; }
+.visa-field .visa-hint, .visa-field .visa-error { margin-top: .35rem; }
+.visa-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .8rem; }
+.visa-form .visa-actions { margin-top: 1.8rem; }
+.visa-page button, .visa-primary, .visa-bookmark { display: inline-flex; align-items: center; gap: .45rem; min-height: 2.9rem; padding: .5rem 1.15rem; border: 1px solid currentColor; font-weight: 500; cursor: pointer; }
+.visa-page button:hover:not(:disabled) { background: color-mix(in srgb, currentColor 12%, transparent); }
+.visa-page button:disabled { opacity: .45; cursor: default; }
+.visa-page .visa-primary { background: #111; color: #faf9f6; border-color: #111; }
+.visa-page .visa-primary:hover { background: #333; }
+.app-theme[data-theme='dark'] .visa-page .visa-primary { background: #f3f4ef; color: #101112; border-color: #f3f4ef; }
+.app-theme[data-theme='dark'] .visa-page .visa-primary:hover { background: #d5d7cf; }
+.visa-bookmark { border-style: dashed; cursor: grab; }
+.visa-page :is(a, button, input, textarea, summary):focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
+
+.visa-ways { display: grid; gap: 2.25rem 3.5rem; margin-top: 2.25rem; }
+.visa-ways > div > * + * { margin-top: .8rem; }
+.visa-ways label { display: block; }
+.visa-copies { display: flex; flex-wrap: wrap; gap: .6rem; }
+.visa-history { list-style: none; padding: 0; margin: .8rem 0 0; }
+.visa-history li { display: grid; gap: .3rem 2rem; padding-block: 1.1rem; }
+.visa-history li + li { border-top: 1px solid color-mix(in srgb, currentColor 16%, transparent); }
+.visa-history-status { font-size: 1.2rem; font-weight: 550; line-height: 1.4; }
+.visa-history summary { cursor: pointer; margin-top: .4rem; }
+.visa-history details p { max-width: 44rem; margin-top: .4rem; }
+.visa-manage { display: flex; flex-wrap: wrap; gap: .8rem; }
+@media (min-width: 48rem) {
+  .visa-fields, .visa-ways { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .visa-history li { grid-template-columns: minmax(0, 17rem) minmax(0, 1fr); }
+}

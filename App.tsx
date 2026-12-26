@@ -11,6 +11,7 @@ const About = lazy(() => import('./pages/About').then(module => ({ default: modu
 const Blog = lazy(() => import('./pages/Blog').then(module => ({ default: module.Blog })));
 const Poe = lazy(() => import('./pages/Poe').then(module => ({ default: module.Poe })));
 const House = lazy(() => import('./pages/House').then(module => ({ default: module.House })));
+const Visa = lazy(() => import('./pages/Visa').then(module => ({ default: module.Visa })));
 
 const App: React.FC = () => {
   const [hash, setHash] = useState(() => window.location.hash);
@@ -18,9 +19,9 @@ const App: React.FC = () => {
   const post = posts.find(entry => hash === `#blog/${entry.slug}`);
   const pages: Record<string, string> = {
     '#about': 'About', '#profile': 'About', '#contact': 'About',
-    '#blog': 'Blog', '#poe': 'Poe', '#house': 'House',
+    '#blog': 'Blog', '#poe': 'Poe', '#house': 'House', '#visa': 'Visa',
   };
-  const currentPage = hash.startsWith('#blog/') ? 'Blog' : (pages[hash] ?? 'Home');
+  const currentPage = hash.startsWith('#blog/') ? 'Blog' : hash.startsWith('#visa/') ? 'Visa' : (pages[hash] ?? 'Home');
 
   useEffect(() => {
     const change = () => startTransition(() => setHash(window.location.hash));
@@ -50,6 +51,7 @@ const App: React.FC = () => {
       case 'Blog': return <Blog post={post} />;
       case 'Poe': return <Poe />;
       case 'House': return <House isDarkMode={isDarkMode} />;
+      case 'Visa': return <Visa />;
       default: return <Home />;
     }
   };
