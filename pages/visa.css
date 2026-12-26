@@ -46,6 +46,8 @@
 .visa-ways > div > * + * { margin-top: .8rem; }
 .visa-ways label { display: block; }
 .visa-copies { display: flex; flex-wrap: wrap; gap: .6rem; }
+.visa-words { font-size: clamp(1.4rem, 3.4vw, 2.2rem); font-weight: 550; line-height: 1.3; margin-bottom: 1.2rem; overflow-wrap: anywhere; user-select: all; }
+.visa-words-input { flex: 1 1 18rem; max-width: 30rem; min-width: 0; }
 .visa-history { list-style: none; padding: 0; margin: .8rem 0 0; }
 .visa-history li { display: grid; gap: .3rem 2rem; padding-block: 1.1rem; }
 .visa-history li + li { border-top: 1px solid color-mix(in srgb, currentColor 16%, transparent); }

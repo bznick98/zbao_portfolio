@@ -3,6 +3,7 @@ import { ArrowUpRight, CalendarPlus, Copy } from 'lucide-react';
 import {
   addResult, bookmarklet, CEAC_URL, cleanDetails, daysBetween, explain, localDay, mask, parseResult, reminderFile, RESULT_HASH,
 } from '../lib/visa.mjs';
+import { callStore, deriveAccess, mergeHistory, normaliseWords, randomWords, seal, storeEnabled, unseal } from '../lib/visa-cloud.mjs';
 import './visa.css';
 
 type Details = { location: string; caseNumber: string; passport: string; surname: string };
@@ -10,9 +11,11 @@ type Entry = {
   status: string; caseNumber: string; created: string; updated: string; message: string;
   firstSeen: string; lastSeen: string; checks: number;
 };
-type Saved = { details: Details | null; history: Entry[] };
+// `words` open the encrypted cloud copy, when the visitor has made one. `mask` identifies its case.
+type Saved = { details: Details | null; history: Entry[]; words: string; mask: string };
 
 const STORE = 'zbao-visa-v1';
+const BLANK: Saved = { details: null, history: [], words: '', mask: '' };
 const EMPTY: Details = { location: 'CHINA, BEIJING', caseNumber: '', passport: '', surname: '' };
 const POSTS = [
   'CHINA, BEIJING', 'CHINA, GUANGZHOU', 'CHINA, SHANGHAI', 'CHINA, SHENYANG', 'HONG KONG', 'TAIWAN, TAIPEI',
@@ -22,8 +25,8 @@ const POSTS = [
 function load(): Saved {
   try {
     const saved = JSON.parse(localStorage.getItem(STORE) ?? '');
-    return { details: saved.details ?? null, history: Array.isArray(saved.history) ? saved.history : [] };
-  } catch { return { details: null, history: [] }; }
+    return { ...BLANK, mask: saved.details ? mask(saved.details.caseNumber) : '', ...saved, history: Array.isArray(saved.history) ? saved.history : [] };
+  } catch { return BLANK; }
 }
 const time = (iso: string) => new Date(iso).toLocaleString('zh-CN', { month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 
@@ -32,15 +35,21 @@ export function Visa() {
   const current = useRef(saved);
   const [draft, setDraft] = useState<Details>(saved.details ?? EMPTY);
   const [errors, setErrors] = useState<Partial<Record<keyof Details, string>>>({});
-  const [editing, setEditing] = useState(!saved.details);
+  const [editing, setEditing] = useState(!saved.details && !saved.words);
   const [pasted, setPasted] = useState('');
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
   const [remindAt, setRemindAt] = useState('09:00');
   const helperLink = useRef<HTMLAnchorElement>(null);
-  const { details, history } = saved;
+  const { details, history, words } = saved;
   const latest = history[0];
   const [today, setToday] = useState(() => localDay(new Date()));
   const checkedToday = !!latest && localDay(new Date(latest.lastSeen)) === today;
+
+  const issued = !!latest && explain(latest.status).tone === 'good';
+  const [keepChecking, setKeepChecking] = useState(false);
+  const [cloud, setCloud] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [typedWords, setTypedWords] = useState('');
 
   const store = useCallback((next: Saved) => {
     current.current = next;
@@ -48,6 +57,31 @@ export function Visa() {
     try { localStorage.setItem(STORE, JSON.stringify(next)); }
     catch { setNotice({ ok: false, text: '浏览器不允许保存数据，关闭页面后记录会丢失。' }); }
   }, []);
+
+  // Cloud updates run one at a time. Each reads the copy, joins it with this device's history and writes it back.
+  const queue = useRef(Promise.resolve());
+  const sync = useCallback(() => {
+    queue.current = queue.current.then(async () => {
+      const { words: open } = current.current;
+      if (!open) return;
+      try {
+        const access = await deriveAccess(open);
+        const remote = await unseal(access, await callStore('read', access));
+        if (current.current.words !== open) return;
+        const history = mergeHistory(current.current.history, remote.history);
+        store({ ...current.current, history });
+        if (JSON.stringify(mergeHistory([], remote.history)) !== JSON.stringify(history.map(({ caseNumber, ...entry }) => entry)))
+          await callStore('write', access, await seal(access, current.current));
+      } catch (error) {
+        if (current.current.words !== open) return;
+        if ((error as { status?: number }).status === 404) {
+          store({ ...current.current, words: '' });
+          setNotice({ ok: false, text: '云端记录已被删除，这台设备上的记录还在。' });
+        } else setNotice({ ok: false, text: '云端暂时没有同步，记录已保存在这台设备上，下次打开页面会再试。' });
+      }
+    });
+  }, [store]);
+  useEffect(() => { void storeEnabled().then(setCloud); sync(); }, [sync]);
 
   const record = useCallback((text: string) => {
     const { details: mine, history: past } = current.current;
@@ -57,10 +91,11 @@ export function Visa() {
     if (result.caseNumber !== mine.caseNumber) return setNotice({ ok: false, text: '结果里的申请编号和你保存的不一致，没有记录。' }), false;
     const changed = past[0] && (past[0].status !== result.status || past[0].updated !== result.updated);
     setToday(localDay(new Date()));
-    store({ details: mine, history: addResult(past, result) });
+    store({ ...current.current, history: addResult(past, result), mask: mask(mine.caseNumber) });
+    sync();
     setNotice({ ok: true, text: changed ? `状态有更新：${result.status}` : `已记录：${result.status}` });
     return true;
-  }, [store]);
+  }, [store, sync]);
 
   // A tab left open overnight should ask for the new day's check when it is looked at again.
   useEffect(() => {
@@ -94,19 +129,57 @@ export function Visa() {
     const { details: next, errors: found } = cleanDetails(draft);
     setErrors(found);
     if (Object.keys(found).length) return;
-    const sameCase = !details || details.caseNumber === next.caseNumber;
-    if (!sameCase && history.length && !window.confirm('换成新的申请编号会清空现有的状态记录，继续吗？')) return;
-    store({ details: next, history: sameCase ? history : [] });
+    const sameCase = details ? details.caseNumber === next.caseNumber : !history.length || saved.mask === mask(next.caseNumber);
+    if (!sameCase && history.length && !window.confirm('这是另一个申请编号。继续会清空这台设备上现有的状态记录，继续吗？' + (words ? '云端记录会保留，请先记下现在的四个词。' : ''))) return;
+    store({ ...(sameCase ? saved : BLANK), details: next, mask: mask(next.caseNumber) });
+    if (!sameCase) setKeepChecking(false);
     setDraft(next);
     setEditing(false);
     setNotice(null);
   };
   const erase = () => {
-    if (!window.confirm('删除这台设备上保存的签证信息和全部状态记录？')) return;
+    if (!window.confirm(words ? '删除这台设备上的全部数据？云端记录会保留，之后仍可用四个词打开。请确认你已记下这四个词。' : '删除这台设备上保存的签证信息和全部状态记录？')) return;
     localStorage.removeItem(STORE);
-    current.current = { details: null, history: [] };
-    setSaved(current.current);
-    setDraft(EMPTY); setEditing(true); setNotice(null);
+    current.current = BLANK;
+    setSaved(BLANK);
+    setDraft(EMPTY); setEditing(true); setNotice(null); setKeepChecking(false);
+  };
+  const saveToCloud = async () => {
+    setBusy(true);
+    try {
+      const fresh = await randomWords();
+      const access = await deriveAccess(fresh);
+      await callStore('create', access, await seal(access, current.current));
+      store({ ...current.current, words: fresh });
+      setNotice({ ok: true, text: '已保存到云端。请现在记下这四个词，忘记后无法找回。' });
+    } catch (error) {
+      setNotice({ ok: false, text: (error as { status?: number }).status === 429 ? '今天生成得太多了，请明天再试。' : '没有保存成功，请稍后再试。' });
+    } finally { setBusy(false); }
+  };
+  const openWords = async (event: FormEvent) => {
+    event.preventDefault();
+    const typed = normaliseWords(typedWords);
+    if (typed.split(' ').length !== 4) return setNotice({ ok: false, text: '请输入四个英文单词，用空格分开。' });
+    setBusy(true);
+    try {
+      const access = await deriveAccess(typed);
+      const remote = await unseal(access, await callStore('read', access));
+      store({ details: null, history: remote.history, words: typed, mask: remote.mask });
+      setTypedWords(''); setEditing(false); setNotice(null);
+    } catch (error) {
+      const status = (error as { status?: number }).status;
+      setNotice({ ok: false, text: status === 404 ? '没有找到记录，请检查这四个词的拼写和顺序。' : status === 429 ? '尝试次数太多，请 10 分钟后再试。' : '暂时打不开，请稍后再试。' });
+    } finally { setBusy(false); }
+  };
+  const deleteCloud = async () => {
+    if (!window.confirm('删除云端记录？这四个词会失效，这台设备上的记录会保留。')) return;
+    setBusy(true);
+    try {
+      await callStore('delete', await deriveAccess(words));
+      store({ ...current.current, words: '' });
+      setNotice({ ok: true, text: '云端记录已删除。' });
+    } catch { setNotice({ ok: false, text: '没有删除成功，请稍后再试。' }); }
+    finally { setBusy(false); }
   };
   const copy = async (label: string, value: string) => {
     try { await navigator.clipboard.writeText(value); setNotice({ ok: true, text: `已复制${label}` }); }
@@ -133,7 +206,7 @@ export function Visa() {
     <div className="writing-page visa-page" lang="zh-CN">
       <h1 className="portfolio-title" lang="en">Visa</h1>
 
-      {details && !editing && <section className="visa-status" aria-label="当前状态">
+      {!editing && <section className="visa-status" aria-label="当前状态">
         {latest ? <>
           <p className="visa-check-state" data-done={checkedToday}>{checkedToday ? '今天已查' : '今天还没查'}<span>上次查询 {time(latest.lastSeen)}</span></p>
           <p className="visa-current" data-tone={explain(latest.status).tone} lang="en">{latest.status}</p>
@@ -141,7 +214,7 @@ export function Visa() {
           <dl className="visa-facts">
             {latest.updated && <div><dt>CEAC 最后更新</dt><dd>{latest.updated}<span>{daysBetween(latest.updated, today)} 天前</span></dd></div>}
             {latest.created && <div><dt>案件创建</dt><dd>{latest.created}<span>{daysBetween(latest.created, today)} 天前</span></dd></div>}
-            <div><dt>申请编号</dt><dd>{mask(details.caseNumber)}</dd></div>
+            <div><dt>申请编号</dt><dd>{saved.mask || (details && mask(details.caseNumber))}</dd></div>
           </dl>
         </> : <>
           <p className="visa-check-state">今天还没查</p>
@@ -153,7 +226,7 @@ export function Visa() {
 
       {editing && <form className="visa-form" onSubmit={save} noValidate>
         <h2>签证信息</h2>
-        <p className="visa-lead">信息只保存在这台设备的浏览器里，不会上传到本网站。适用于非移民签证（B1/B2、F、J、H、L 等）。</p>
+        <p className="visa-lead">护照号和申请编号只保存在这台设备的浏览器里，不会上传到本网站。适用于非移民签证（B1/B2、F、J、H、L 等）。</p>
         <div className="visa-fields">
           {field('location', '面签地点', '按 CEAC 的英文写法，可以从列表里选', { list: 'visa-posts' })}
           <datalist id="visa-posts">{POSTS.map(post => <option key={post} value={post} />)}</datalist>
@@ -163,7 +236,7 @@ export function Visa() {
         </div>
         <div className="visa-actions">
           <button className="visa-primary" type="submit">保存信息</button>
-          {details && <button type="button" onClick={() => { setDraft(details); setErrors({}); setEditing(false); }}>取消</button>}
+          {(details || words) && <button type="button" onClick={() => { setDraft(details ?? EMPTY); setErrors({}); setEditing(false); }}>取消</button>}
         </div>
         <h3 className="visa-how-title">保存后怎么追踪</h3>
         <ol className="visa-how">
@@ -173,8 +246,30 @@ export function Visa() {
         </ol>
       </form>}
 
-      {details && !editing && <>
-        <section className="visa-section">
+      {editing && cloud && !details && !words && <form className="visa-section" onSubmit={openWords}>
+        <h2>用四个词打开记录</h2>
+        <p className="visa-lead">在别的设备上保存过？输入当时生成的四个英文单词。</p>
+        <div className="visa-actions">
+          <input className="visa-words-input" aria-label="四个词" value={typedWords} onChange={event => setTypedWords(event.target.value)}
+            autoComplete="off" autoCapitalize="none" spellCheck={false} />
+          <button type="submit" disabled={busy}>{busy ? '正在打开…' : '打开记录'}</button>
+        </div>
+      </form>}
+
+      {!editing && <>
+        {issued && !keepChecking && <section className="visa-section">
+          <h2>追踪已结束</h2>
+          <p className="visa-lead">签证已签发，不用再每天查了。如果加过日历提醒，现在可以删掉。</p>
+          <div className="visa-actions"><button type="button" onClick={() => setKeepChecking(true)}>还想再查一次</button></div>
+        </section>}
+
+        {(!issued || keepChecking) && !details && <section className="visa-section">
+          <h2>在这台设备上查询</h2>
+          <p className="visa-lead">云端只有状态记录，没有护照号和申请编号。要在这里查询，请先填一次签证信息。</p>
+          <div className="visa-actions"><button className="visa-primary" type="button" onClick={() => setEditing(true)}>填写签证信息</button></div>
+        </section>}
+
+        {(!issued || keepChecking) && details && <section className="visa-section">
           <h2>{checkedToday ? '再查一次' : '查询今天的状态'}</h2>
           <p className="visa-lead">状态不会自动更新，因为 CEAC 要求本人输入验证码。每天在官网查一次并把结果带回来，它会加入下面的状态记录，和上次不同时页面会标出更新。</p>
           <div className="visa-actions">
@@ -200,7 +295,7 @@ export function Visa() {
               <button type="button" disabled={!pasted.trim()} onClick={() => { if (record(pasted)) setPasted(''); }}>记录结果</button>
             </div>
           </div>
-        </section>
+        </section>}
 
         {history.length > 0 && <section className="visa-section">
           <h2>状态记录</h2>
@@ -216,7 +311,22 @@ export function Visa() {
           </ol>
         </section>}
 
-        <section className="visa-section">
+        {(cloud || words) && <section className="visa-section">
+          <h2>用四个词保存</h2>
+          {words ? <>
+            <p className="visa-lead">在任何设备上输入这四个词，就能看到状态记录。知道这四个词的人都能打开，忘记后无法找回。</p>
+            <p className="visa-words" lang="en">{words}</p>
+            <div className="visa-actions">
+              <button type="button" onClick={() => copy('四个词', words)}><Copy size={15} aria-hidden="true" /> 复制</button>
+              <button type="button" disabled={busy} onClick={deleteCloud}>删除云端记录</button>
+            </div>
+          </> : <>
+            <p className="visa-lead">不用注册。页面会随机生成四个英文单词，换设备时输入它们就能看到状态记录。云端只保存加密后的状态、日期和打码的编号，不保存护照号。</p>
+            <div className="visa-actions"><button type="button" disabled={busy} onClick={saveToCloud}>{busy ? '正在保存…' : '生成四个词'}</button></div>
+          </>}
+        </section>}
+
+        {!issued && <section className="visa-section">
           <h2>每日提醒</h2>
           <p className="visa-lead">下载日历文件并打开，手机或电脑的日历每天会提醒你，并附上这个页面的链接。</p>
           <div className="visa-actions">
@@ -224,10 +334,10 @@ export function Visa() {
             <input id="visa-time" type="time" required value={remindAt} onChange={event => event.target.value && setRemindAt(event.target.value)} />
             <button type="button" onClick={remind}><CalendarPlus size={17} aria-hidden="true" /> 添加到日历</button>
           </div>
-        </section>
+        </section>}
 
         <section className="visa-section visa-manage">
-          <button type="button" onClick={() => setEditing(true)}>修改签证信息</button>
+          <button type="button" onClick={() => { setDraft(details ?? EMPTY); setEditing(true); }}>{details ? '修改签证信息' : '填写签证信息'}</button>
           <button type="button" onClick={erase}>删除全部数据</button>
         </section>
       </>}
