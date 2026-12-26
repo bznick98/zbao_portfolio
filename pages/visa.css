@@ -28,7 +28,7 @@
 .visa-field .visa-hint, .visa-field .visa-error { margin-top: .35rem; }
 .visa-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .8rem; }
 .visa-form .visa-actions { margin-top: 1.8rem; }
-.visa-page button, .visa-primary, .visa-secondary, .visa-bookmark { display: inline-flex; align-items: center; gap: .45rem; min-height: 2.9rem; padding: .5rem 1.15rem; border: 1px solid currentColor; font-weight: 500; cursor: pointer; }
+.visa-page button, .visa-primary, .visa-bookmark { display: inline-flex; align-items: center; gap: .45rem; min-height: 2.9rem; padding: .5rem 1.15rem; border: 1px solid currentColor; font-weight: 500; cursor: pointer; }
 .visa-page button:hover:not(:disabled) { background: color-mix(in srgb, currentColor 12%, transparent); }
 .visa-page button:disabled { opacity: .45; cursor: default; }
 .visa-page .visa-primary { background: #111; color: #faf9f6; border-color: #111; }
@@ -39,8 +39,6 @@
 .visa-page :is(a, button, input, textarea, summary):focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
 
 .visa-how-title { margin-top: 2.5rem; }
-.visa-auto { display: inline-flex; align-items: center; gap: .5rem; min-height: 2.9rem; cursor: pointer; }
-.visa-auto input { width: 1.1rem; height: 1.1rem; accent-color: currentColor; }
 .visa-how { max-width: 44rem; padding-left: 1.3rem; list-style: decimal; }
 .visa-how li + li { margin-top: .35rem; }
 
@@ -49,6 +47,9 @@
 .visa-ways label { display: block; }
 .visa-copies { display: flex; flex-wrap: wrap; gap: .6rem; }
 .visa-words { font-size: clamp(1.4rem, 3.4vw, 2.2rem); font-weight: 550; line-height: 1.3; margin-bottom: 1.2rem; overflow-wrap: anywhere; user-select: all; }
+.visa-lost { margin-top: 1.6rem; }
+.visa-section h2:focus { outline: none; }
+.visa-section h2 { scroll-margin-top: 6rem; }
 .visa-words-input { flex: 1 1 18rem; max-width: 30rem; min-width: 0; }
 .visa-history { list-style: none; padding: 0; margin: .8rem 0 0; }
 .visa-history li { display: grid; gap: .3rem 2rem; padding-block: 1.1rem; }

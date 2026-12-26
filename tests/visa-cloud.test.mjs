@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {deriveAccess,mergeHistory,normaliseWords,randomWords,seal,unseal} from '../lib/visa-cloud.mjs';
+import {caseMark,deriveAccess,mergeHistory,normaliseWords,randomWords,seal,unseal} from '../lib/visa-cloud.mjs';
 import {handleVisa,makeVisaStore,redisFrom} from '../server/visa-store.mjs';
 import {fakeRedis} from './fake-redis.mjs';
 
@@ -17,21 +17,35 @@ test('four words are random, forgiving to type and the only way to read a record
  await assert.rejects(unseal(await deriveAccess('wrong words right here'),data));
 });
 test('the store never overwrites on create, never revives a deleted record and keeps no readable data',async()=>{
- const redis=fakeRedis(),store=makeVisaStore(redis),access=await deriveAccess('one two three four');
- const data=await seal(access,{history:[entry],mask:'x'}),call=(op,d)=>store({op,id:access.id,data:d},'1.1.1.1');
+ const redis=fakeRedis(),store=makeVisaStore(redis,'secret'),who='b'.repeat(64),access=await deriveAccess('one two three four');
+ const data=await seal(access,{history:[entry],mask:'x'}),call=(op,d)=>store({op,id:access.id,data:d,who},'1.1.1.1');
  await assert.rejects(call('read'),{status:404});
  await assert.rejects(call('write',data),{status:404});
  await call('create',data);
  await assert.rejects(call('create',data),{status:409});
  assert.equal((await call('read')).data,data);
- assert.doesNotMatch(JSON.stringify([...redis.data]),new RegExp(`Refused|${access.id}|1\\.1\\.1\\.1`));
+ assert.doesNotMatch(JSON.stringify([...redis.data]),new RegExp(`Refused|${access.id}|${who}|1\\.1\\.1\\.1`));
  await call('delete');
  await assert.rejects(call('write',data),{status:404});
  await assert.rejects(call('write','{"plain":1}'),{status:400});
  await assert.rejects(store({op:'toString',id:access.id},'1.1.1.1'),{status:400});
 });
+test('an application has one record, and only its full details count as the same application',async()=>{
+ const redis=fakeRedis(),store=makeVisaStore(redis,'secret'),data=`${'A'.repeat(16)}.AAAA`;
+ const mine=await caseMark({caseNumber:'AA00TEST01',passport:'E12345678'}),other=await caseMark({caseNumber:'AA00TEST01',passport:'E00000000'});
+ const [a,b,c]=['a','b','c'].map(x=>x.repeat(64)),call=(op,id,who)=>store({op,id,who,data},'1.1.1.1');
+ await call('create',a,mine);
+ await assert.rejects(call('create',b,mine),{status:409});
+ await call('create',c,other);
+ assert.doesNotMatch(JSON.stringify([...redis.data]),new RegExp(`${mine}|AA00TEST01|E12345678`));
+ await call('replace',b,mine);
+ await assert.rejects(call('read',a),{status:404});await call('read',b);await call('read',c);
+ await call('delete',b);
+ await call('create',a,mine);
+ await assert.rejects(store({op:'create',id:b,data},'2.2.2.2'),{status:400});
+});
 test('guessing is cut off per address',async()=>{
- const store=makeVisaStore(fakeRedis()),guess=a=>store({op:'read',id:'a'.repeat(64)},a);
+ const store=makeVisaStore(fakeRedis(),'secret'),guess=a=>store({op:'read',id:'a'.repeat(64)},a);
  for(let i=0;i<30;i++)await assert.rejects(guess('1.1.1.1'),{status:404});
  await assert.rejects(guess('1.1.1.1'),{status:429});
  await assert.rejects(guess('2.2.2.2'),{status:404});

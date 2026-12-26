@@ -3,7 +3,7 @@ import { ArrowUpRight, CalendarPlus, Copy } from 'lucide-react';
 import {
   addResult, bookmarklet, CEAC_URL, cleanDetails, daysBetween, explain, localDay, mask, parseResult, reminderFile, RESULT_HASH,
 } from '../lib/visa.mjs';
-import { callStore, deriveAccess, mergeHistory, normaliseWords, randomWords, seal, storeEnabled, unseal } from '../lib/visa-cloud.mjs';
+import { callStore, caseMark, deriveAccess, mergeHistory, normaliseWords, randomWords, seal, storeEnabled, unseal } from '../lib/visa-cloud.mjs';
 import './visa.css';
 
 type Details = { location: string; caseNumber: string; passport: string; surname: string };
@@ -11,27 +11,16 @@ type Entry = {
   status: string; caseNumber: string; created: string; updated: string; message: string;
   firstSeen: string; lastSeen: string; checks: number;
 };
-// `words` open the encrypted cloud copy, when the visitor has made one. `mask` identifies its case.
-// `auto` is set once the visitor has agreed to send the details for a lookup when the page opens.
-type Saved = { details: Details | null; history: Entry[]; words: string; mask: string; auto: boolean };
-type Result = Omit<Entry, 'firstSeen' | 'lastSeen' | 'checks'>;
+// `words` open the encrypted cloud copy. `mask` identifies its case. `localOnly` is set when the visitor deletes the copy.
+type Saved = { details: Details | null; history: Entry[]; words: string; mask: string; localOnly: boolean };
 
 const STORE = 'zbao-visa-v1';
-const BLANK: Saved = { details: null, history: [], words: '', mask: '', auto: false };
+const BLANK: Saved = { details: null, history: [], words: '', mask: '', localOnly: false };
 const EMPTY: Details = { location: 'CHINA, BEIJING', caseNumber: '', passport: '', surname: '' };
 const POSTS = [
   'CHINA, BEIJING', 'CHINA, GUANGZHOU', 'CHINA, SHANGHAI', 'CHINA, SHENYANG', 'HONG KONG', 'TAIWAN, TAIPEI',
   'CANADA, TORONTO', 'CANADA, VANCOUVER', 'JAPAN, TOKYO', 'KOREA, SEOUL', 'SINGAPORE', 'UNITED KINGDOM, LONDON',
 ];
-
-const CHECK_ERRORS: Record<string, string> = {
-  blocked: 'CEAC 目前拦截了本站服务器的访问，这不代表信息填错了。请先用下面的方法在官网查询。',
-  details: 'CEAC 没有找到这个案件，请核对申请编号、护照号、姓氏和面签地点。',
-  location: 'CEAC 的列表里没有这个面签地点，请按 CEAC 的英文写法修改。',
-  limit: '查询次数太多，请一小时后再试。',
-  unread: '试了几次都没有查到结果，可能是验证码没认对。请再试一次，或用下面的方法在官网查询。',
-  changed: 'CEAC 的页面和预期不同，暂时不能自动查询。请用下面的方法在官网查询。',
-};
 
 function load(): Saved {
   try {
@@ -61,6 +50,10 @@ export function Visa() {
   const [cloud, setCloud] = useState(false);
   const [busy, setBusy] = useState(false);
   const [typedWords, setTypedWords] = useState('');
+  // The server already holds a record for this application, opened by words this device doesn't have.
+  const [duplicate, setDuplicate] = useState(false);
+  const lookup = useRef<HTMLHeadingElement>(null);
+  const [startLookup, setStartLookup] = useState(false);
 
   const store = useCallback((next: Saved) => {
     current.current = next;
@@ -86,7 +79,7 @@ export function Visa() {
       } catch (error) {
         if (current.current.words !== open) return;
         if ((error as { status?: number }).status === 404) {
-          store({ ...current.current, words: '' });
+          store({ ...current.current, words: '', localOnly: true });
           setNotice({ ok: false, text: '云端记录已被删除，这台设备上的记录还在。' });
         } else setNotice({ ok: false, text: '云端暂时没有同步，记录已保存在这台设备上，下次打开页面会再试。' });
       }
@@ -94,18 +87,42 @@ export function Visa() {
   }, [store]);
   useEffect(() => { void storeEnabled().then(setCloud); sync(); }, [sync]);
 
-  const record = useCallback((result: Result | null) => {
+  // The first recorded status gets its four words without being asked for.
+  const makeWords = useCallback((op: 'create' | 'replace') => {
+    queue.current = queue.current.then(async () => {
+      const { words: open, details: mine, history: seen } = current.current;
+      if (open || !mine || !seen.length || !await storeEnabled()) return;
+      setBusy(true);
+      try {
+        const fresh = await randomWords();
+        const [access, who] = await Promise.all([deriveAccess(fresh), caseMark(mine)]);
+        if (current.current.details !== mine) return;
+        await callStore(op, access, await seal(access, current.current), who);
+        store({ ...current.current, words: fresh, localOnly: false });
+        setDuplicate(false);
+        setNotice({ ok: true, text: '已生成四个词，请现在记下来。忘记后无法找回。' });
+      } catch (error) {
+        const { status } = error as { status?: number };
+        if (status === 409) { setDuplicate(true); setNotice({ ok: false, text: '状态已记录在这台设备上。这个申请已经有云端记录，请输入原来的四个词。' }); }
+        else setNotice({ ok: false, text: status === 429 ? '状态已记录在这台设备上。今天生成得太多了，请明天再生成四个词。' : '状态已记录在这台设备上，但四个词没有生成成功，请稍后再试。' });
+      } finally { setBusy(false); }
+    });
+  }, [store]);
+
+  const record = useCallback((text: string) => {
     const { details: mine, history: past } = current.current;
+    const result = parseResult(text);
     if (!mine) return setNotice({ ok: false, text: '请先保存签证信息，再记录结果。' }), false;
     if (!result) return setNotice({ ok: false, text: '没有找到查询结果。请在 CEAC 显示状态之后，复制整页文字再粘贴。' }), false;
     if (result.caseNumber !== mine.caseNumber) return setNotice({ ok: false, text: '结果里的申请编号和你保存的不一致，没有记录。' }), false;
     const changed = past[0] && (past[0].status !== result.status || past[0].updated !== result.updated);
     setToday(localDay(new Date()));
     store({ ...current.current, history: addResult(past, result), mask: mask(mine.caseNumber) });
-    sync();
+    if (current.current.words) sync();
+    else if (!current.current.localOnly) makeWords('create');
     setNotice({ ok: true, text: changed ? `状态有更新：${result.status}` : `已记录：${result.status}` });
     return true;
-  }, [store, sync]);
+  }, [store, sync, makeWords]);
 
   // A tab left open overnight should ask for the new day's check when it is looked at again.
   useEffect(() => {
@@ -122,48 +139,25 @@ export function Visa() {
       window.history.replaceState(null, '', '#visa');
       let text = '';
       try { text = decodeURIComponent(encoded); } catch { /* A damaged link holds no result. */ }
-      record(parseResult(text));
+      record(text);
     };
     receive();
     window.addEventListener('hashchange', receive);
     return () => window.removeEventListener('hashchange', receive);
   }, [record]);
 
-  const [checking, setChecking] = useState(false);
-  const running = useRef(false);
-  const check = useCallback(async () => {
-    const { details: mine } = current.current;
-    if (!mine || running.current) return;
-    running.current = true;
-    setChecking(true);
-    setNotice(null);
-    let error = '';
-    try {
-      const response = await fetch('/api/visa-check', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(mine),
-      });
-      const answer = await response.json();
-      if (response.ok) record(answer);
-      else error = CHECK_ERRORS[answer.error] ?? '';
-      if (!response.ok && !error) throw Error('unavailable');
-    } catch { error = '暂时查不到，请稍后再试，或用下面的方法在官网查询。'; }
-    if (error) setNotice({ ok: false, text: error });
-    running.current = false;
-    setChecking(false);
-  }, [record]);
-
-  // With the visitor's agreement, the first visit of each day checks by itself. Once Issued there is nothing left to check.
-  const autoDay = useRef('');
-  useEffect(() => {
-    if (!saved.auto || !details || editing || checkedToday || issued || autoDay.current === today) return;
-    autoDay.current = today;
-    void check();
-  }, [saved.auto, details, editing, checkedToday, issued, today, check]);
-
   // React refuses javascript: links, so the bookmark's address is set on the element itself.
   useEffect(() => {
     if (details) helperLink.current?.setAttribute('href', bookmarklet(details, window.location.origin));
   }, [details, editing]);
+
+  // Saving a new application leads straight to its first lookup.
+  useEffect(() => {
+    if (!startLookup || editing) return;
+    lookup.current?.focus({ preventScroll: true });
+    lookup.current?.scrollIntoView({ block: 'start' });
+    setStartLookup(false);
+  }, [startLookup, editing]);
 
   const save = (event: FormEvent) => {
     event.preventDefault();
@@ -174,8 +168,10 @@ export function Visa() {
     if (!sameCase && history.length && !window.confirm('这是另一个申请编号。继续会清空这台设备上现有的状态记录，继续吗？' + (words ? '云端记录会保留，请先记下现在的四个词。' : ''))) return;
     store({ ...(sameCase ? saved : BLANK), details: next, mask: mask(next.caseNumber) });
     if (!sameCase) setKeepChecking(false);
+    setDuplicate(false);
     setDraft(next);
     setEditing(false);
+    setStartLookup(!sameCase || !history.length);
     setNotice(null);
   };
   const erase = () => {
@@ -183,19 +179,10 @@ export function Visa() {
     localStorage.removeItem(STORE);
     current.current = BLANK;
     setSaved(BLANK);
-    setDraft(EMPTY); setEditing(true); setNotice(null); setKeepChecking(false);
+    setDraft(EMPTY); setEditing(true); setNotice(null); setKeepChecking(false); setDuplicate(false);
   };
-  const saveToCloud = async () => {
-    setBusy(true);
-    try {
-      const fresh = await randomWords();
-      const access = await deriveAccess(fresh);
-      await callStore('create', access, await seal(access, current.current));
-      store({ ...current.current, words: fresh });
-      setNotice({ ok: true, text: '已保存到云端。请现在记下这四个词，忘记后无法找回。' });
-    } catch (error) {
-      setNotice({ ok: false, text: (error as { status?: number }).status === 429 ? '今天生成得太多了，请明天再试。' : '没有保存成功，请稍后再试。' });
-    } finally { setBusy(false); }
+  const startOver = () => {
+    if (window.confirm('重新生成四个词？原来的四个词会失效，云端的旧记录会删除，只保留这台设备上的状态记录。')) makeWords('replace');
   };
   const openWords = async (event: FormEvent) => {
     event.preventDefault();
@@ -205,8 +192,12 @@ export function Visa() {
     try {
       const access = await deriveAccess(typed);
       const remote = await unseal(access, await callStore('read', access));
-      store({ ...BLANK, history: remote.history, words: typed, mask: remote.mask });
-      setTypedWords(''); setEditing(false); setNotice(null);
+      const mine = current.current;
+      if (mine.details && mine.mask !== remote.mask) return setNotice({ ok: false, text: '这四个词对应的是另一个申请。' });
+      store(mine.details ? { ...mine, history: mergeHistory(mine.history, remote.history), words: typed, localOnly: false }
+        : { ...BLANK, history: remote.history, words: typed, mask: remote.mask });
+      if (mine.details) sync();
+      setDuplicate(false); setTypedWords(''); setEditing(false); setNotice(null);
     } catch (error) {
       const status = (error as { status?: number }).status;
       setNotice({ ok: false, text: status === 404 ? '没有找到记录，请检查这四个词的拼写和顺序。' : status === 429 ? '尝试次数太多，请 10 分钟后再试。' : '暂时打不开，请稍后再试。' });
@@ -217,7 +208,7 @@ export function Visa() {
     setBusy(true);
     try {
       await callStore('delete', await deriveAccess(words));
-      store({ ...current.current, words: '' });
+      store({ ...current.current, words: '', localOnly: true });
       setNotice({ ok: true, text: '云端记录已删除。' });
     } catch { setNotice({ ok: false, text: '没有删除成功，请稍后再试。' }); }
     finally { setBusy(false); }
@@ -240,6 +231,14 @@ export function Visa() {
         autoComplete="off" autoCapitalize="characters" spellCheck={false}
         aria-invalid={!!errors[key]} aria-describedby={`visa-${key}-hint`} {...extra} />
       <p id={`visa-${key}-hint`} className={errors[key] ? 'visa-error' : 'visa-hint'}>{errors[key] ?? hint}</p>
+    </div>
+  );
+
+  const wordsInput = (
+    <div className="visa-actions">
+      <input className="visa-words-input" aria-label="四个词" value={typedWords} onChange={event => setTypedWords(event.target.value)}
+        autoComplete="off" autoCapitalize="none" spellCheck={false} />
+      <button type="submit" disabled={busy}>{busy ? '正在打开…' : '打开记录'}</button>
     </div>
   );
 
@@ -267,7 +266,7 @@ export function Visa() {
 
       {editing && <form className="visa-form" onSubmit={save} noValidate>
         <h2>签证信息</h2>
-        <p className="visa-lead">护照号和申请编号只保存在这台设备的浏览器里。只有自动查询时才会经本站服务器转交给 CEAC，服务器不保存。适用于非移民签证（B1/B2、F、J、H、L 等）。</p>
+        <p className="visa-lead">护照号和申请编号只保存在这台设备的浏览器里。{cloud && '云端只存加密的状态记录，和一个还原不出编号的去重标记。'}适用于非移民签证（B1/B2、F、J、H、L 等）。</p>
         <div className="visa-fields">
           {field('location', '面签地点', '按 CEAC 的英文写法，可以从列表里选', { list: 'visa-posts' })}
           <datalist id="visa-posts">{POSTS.map(post => <option key={post} value={post} />)}</datalist>
@@ -276,28 +275,45 @@ export function Visa() {
           {field('surname', '姓氏拼音', 'CEAC 只核对前 5 个字母')}
         </div>
         <div className="visa-actions">
-          <button className="visa-primary" type="submit">保存信息</button>
+          <button className="visa-primary" type="submit">{history.length ? '保存信息' : '保存并开始查询'}</button>
           {(details || words) && <button type="button" onClick={() => { setDraft(details ?? EMPTY); setErrors({}); setEditing(false); }}>取消</button>}
         </div>
         <h3 className="visa-how-title">保存后怎么追踪</h3>
         <ol className="visa-how">
-          <li>信息只需填一次，以后打开这个页面都在。</li>
-          <li>点「自动查询」，页面会替你识别验证码并取回状态。也可以自己去 CEAC 官网查。</li>
-          <li>结果会加入状态记录。和上次不同时，页面会标出更新并新增一条。</li>
+          <li>保存后马上在 CEAC 官网查第一次，验证码由你自己输入。</li>
+          {cloud && <li>第一次的状态记录好后，页面会生成四个英文单词。记下它们，换设备也能打开记录。</li>}
+          <li>之后每天查一次，直到 Issued。每次都要你自己查，服务器不会替你查。</li>
         </ol>
       </form>}
 
       {editing && cloud && !details && !words && <form className="visa-section" onSubmit={openWords}>
         <h2>用四个词打开记录</h2>
         <p className="visa-lead">在别的设备上保存过？输入当时生成的四个英文单词。</p>
-        <div className="visa-actions">
-          <input className="visa-words-input" aria-label="四个词" value={typedWords} onChange={event => setTypedWords(event.target.value)}
-            autoComplete="off" autoCapitalize="none" spellCheck={false} />
-          <button type="submit" disabled={busy}>{busy ? '正在打开…' : '打开记录'}</button>
-        </div>
+        {wordsInput}
       </form>}
 
       {!editing && <>
+        {(words || (cloud && details && history.length > 0)) && <section className="visa-section">
+          <h2>{words ? '你的四个词' : duplicate ? '这个申请已有云端记录' : '用四个词保存'}</h2>
+          {words ? <>
+            <p className="visa-lead">请记下来。在任何设备上输入它们，就能打开状态记录。知道这四个词的人都能打开，忘记后无法找回。</p>
+            <p className="visa-words" lang="en">{words}</p>
+            {!issued && <p className="visa-lead">这四个词会一直记录这个申请，直到 Issued。每天的查询要你自己在 CEAC 上完成，服务器不会替你查。</p>}
+            <div className="visa-actions">
+              <button type="button" onClick={() => copy('四个词', words)}><Copy size={15} aria-hidden="true" /> 复制</button>
+              <button type="button" disabled={busy} onClick={deleteCloud}>删除云端记录</button>
+            </div>
+          </> : duplicate ? <form onSubmit={openWords}>
+            <p className="visa-lead">每个申请只保留一份云端记录。输入原来的四个词，这次的结果会加进去。</p>
+            {wordsInput}
+            <p className="visa-lead visa-lost">忘了四个词？旧记录无法找回，但可以重新开始一份。</p>
+            <div className="visa-actions"><button type="button" disabled={busy} onClick={startOver}>重新生成四个词</button></div>
+          </form> : <>
+            <p className="visa-lead">不用注册。页面会生成四个英文单词，换设备时输入它们就能看到状态记录。云端只保存加密后的状态、日期和打码的编号。</p>
+            <div className="visa-actions"><button type="button" disabled={busy} onClick={() => makeWords('create')}>{busy ? '正在保存…' : '生成四个词'}</button></div>
+          </>}
+        </section>}
+
         {issued && !keepChecking && <section className="visa-section">
           <h2>追踪已结束</h2>
           <p className="visa-lead">签证已签发，不用再每天查了。如果加过日历提醒，现在可以删掉。</p>
@@ -311,15 +327,10 @@ export function Visa() {
         </section>}
 
         {(!issued || keepChecking) && details && <section className="visa-section">
-          <h2>{checkedToday ? '再查一次' : '查询今天的状态'}</h2>
-          <p className="visa-lead">自动查询会把申请编号、护照号和姓氏经本站服务器发给 CEAC，并自动识别验证码。服务器不保存这些信息。</p>
+          <h2 ref={lookup} tabIndex={-1}>{!latest ? '第一次查询' : checkedToday ? '再查一次' : '查询今天的状态'}</h2>
+          <p className="visa-lead">CEAC 目前拦截了本站服务器的访问，这不代表信息填错了。请先用下面的方法在官网查询。结果带回来后会加入状态记录，和上次不同时页面会标出更新。</p>
           <div className="visa-actions">
-            <button className="visa-primary" type="button" disabled={checking} onClick={() => void check()}>{checking ? '正在查询…' : '自动查询'}</button>
-            <label className="visa-auto"><input type="checkbox" checked={saved.auto} onChange={event => store({ ...current.current, auto: event.target.checked })} /> 每天第一次打开页面时自动查</label>
-          </div>
-          <h3 className="visa-how-title">自动查询不可用时，在官网查</h3>
-          <div className="visa-actions">
-            <a className="visa-secondary" href={CEAC_URL} target="_blank" rel="noopener noreferrer">打开 CEAC 查询 <ArrowUpRight size={18} aria-hidden="true" /></a>
+            <a className="visa-primary" href={CEAC_URL} target="_blank" rel="noopener noreferrer">打开 CEAC 查询 <ArrowUpRight size={18} aria-hidden="true" /></a>
           </div>
           <div className="visa-ways">
             <div>
@@ -338,7 +349,7 @@ export function Visa() {
               </div>
               <label htmlFor="visa-paste">看到状态后，全选并复制整页文字，粘贴到这里：</label>
               <textarea id="visa-paste" rows={4} value={pasted} onChange={event => setPasted(event.target.value)} />
-              <button type="button" disabled={!pasted.trim()} onClick={() => { if (record(parseResult(pasted))) setPasted(''); }}>记录结果</button>
+              <button type="button" disabled={!pasted.trim()} onClick={() => { if (record(pasted)) setPasted(''); }}>记录结果</button>
             </div>
           </div>
         </section>}
@@ -355,21 +366,6 @@ export function Visa() {
               </div>
             </li>)}
           </ol>
-        </section>}
-
-        {(cloud || words) && <section className="visa-section">
-          <h2>用四个词保存</h2>
-          {words ? <>
-            <p className="visa-lead">在任何设备上输入这四个词，就能看到状态记录。知道这四个词的人都能打开，忘记后无法找回。</p>
-            <p className="visa-words" lang="en">{words}</p>
-            <div className="visa-actions">
-              <button type="button" onClick={() => copy('四个词', words)}><Copy size={15} aria-hidden="true" /> 复制</button>
-              <button type="button" disabled={busy} onClick={deleteCloud}>删除云端记录</button>
-            </div>
-          </> : <>
-            <p className="visa-lead">不用注册。页面会随机生成四个英文单词，换设备时输入它们就能看到状态记录。云端只保存加密后的状态、日期和打码的编号，不保存护照号。</p>
-            <div className="visa-actions"><button type="button" disabled={busy} onClick={saveToCloud}>{busy ? '正在保存…' : '生成四个词'}</button></div>
-          </>}
         </section>}
 
         {!issued && <section className="visa-section">
