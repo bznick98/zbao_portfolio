@@ -19,6 +19,7 @@
     "@dimforge/rapier3d-compat": "^0.12.0",
     "@gsap/react": "^2.1.2",
     "@vercel/functions": "^3.11.3",
+    "diceware-wordlist-en-eff": "^1.0.1",
     "gsap": "^3.14.2",
     "lucide-react": "^0.562.0",
     "react": "^19.2.3",
