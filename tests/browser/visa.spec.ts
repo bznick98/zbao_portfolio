@@ -96,3 +96,27 @@ test('four words open the status record on another device without its case detai
   expect(bodies.join('\n')).not.toMatch(new RegExp(`AA00TEST01|E12345678|Issued|${words}`, 'i'));
   await context.close();
 });
+
+test('the automatic lookup records a status, runs once a day when allowed and explains a block', async ({ page }) => {
+  let answer: { status: number; json: unknown } = { status: 503, json: { error: 'blocked' } };
+  const sent: unknown[] = [];
+  await page.route('**/api/visa-check', route => { sent.push(route.request().postDataJSON()); return route.fulfill(answer); });
+  await page.goto('/#visa');
+  await page.evaluate(value => localStorage.setItem('zbao-visa-v1', JSON.stringify({ details: value, history: [] })), details);
+  await page.reload();
+  await expect(page.getByRole('button', { name: '自动查询' })).toBeVisible();
+  expect(sent).toHaveLength(0);
+  await page.getByRole('button', { name: '自动查询' }).click();
+  await expect(page.getByRole('status')).toContainText('拦截了本站服务器');
+  answer = { status: 200, json: { status: 'Refused', caseNumber: details.caseNumber, created: '2026-11-25', updated: '2026-11-30', message: 'Please wait.' } };
+  await page.getByLabel('每天第一次打开页面时自动查').check();
+  await expect(page.locator('.visa-current')).toHaveText('Refused');
+  expect(sent).toEqual([details, details]);
+  await page.reload();
+  await expect(page.locator('.visa-check-state')).toContainText('今天已查');
+  expect(sent).toHaveLength(2);
+  await page.clock.setFixedTime(Date.now() + 86400000);
+  await page.reload();
+  await expect.poll(() => sent.length).toBe(3);
+  await expect(page.locator('.visa-history li')).toHaveCount(1);
+});

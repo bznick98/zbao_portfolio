@@ -12,15 +12,26 @@ type Entry = {
   firstSeen: string; lastSeen: string; checks: number;
 };
 // `words` open the encrypted cloud copy, when the visitor has made one. `mask` identifies its case.
-type Saved = { details: Details | null; history: Entry[]; words: string; mask: string };
+// `auto` is set once the visitor has agreed to send the details for a lookup when the page opens.
+type Saved = { details: Details | null; history: Entry[]; words: string; mask: string; auto: boolean };
+type Result = Omit<Entry, 'firstSeen' | 'lastSeen' | 'checks'>;
 
 const STORE = 'zbao-visa-v1';
-const BLANK: Saved = { details: null, history: [], words: '', mask: '' };
+const BLANK: Saved = { details: null, history: [], words: '', mask: '', auto: false };
 const EMPTY: Details = { location: 'CHINA, BEIJING', caseNumber: '', passport: '', surname: '' };
 const POSTS = [
   'CHINA, BEIJING', 'CHINA, GUANGZHOU', 'CHINA, SHANGHAI', 'CHINA, SHENYANG', 'HONG KONG', 'TAIWAN, TAIPEI',
   'CANADA, TORONTO', 'CANADA, VANCOUVER', 'JAPAN, TOKYO', 'KOREA, SEOUL', 'SINGAPORE', 'UNITED KINGDOM, LONDON',
 ];
+
+const CHECK_ERRORS: Record<string, string> = {
+  blocked: 'CEAC 目前拦截了本站服务器的访问，这不代表信息填错了。请先用下面的方法在官网查询。',
+  details: 'CEAC 没有找到这个案件，请核对申请编号、护照号、姓氏和面签地点。',
+  location: 'CEAC 的列表里没有这个面签地点，请按 CEAC 的英文写法修改。',
+  limit: '查询次数太多，请一小时后再试。',
+  unread: '试了几次都没有查到结果，可能是验证码没认对。请再试一次，或用下面的方法在官网查询。',
+  changed: 'CEAC 的页面和预期不同，暂时不能自动查询。请用下面的方法在官网查询。',
+};
 
 function load(): Saved {
   try {
@@ -83,9 +94,8 @@ export function Visa() {
   }, [store]);
   useEffect(() => { void storeEnabled().then(setCloud); sync(); }, [sync]);
 
-  const record = useCallback((text: string) => {
+  const record = useCallback((result: Result | null) => {
     const { details: mine, history: past } = current.current;
-    const result = parseResult(text);
     if (!mine) return setNotice({ ok: false, text: '请先保存签证信息，再记录结果。' }), false;
     if (!result) return setNotice({ ok: false, text: '没有找到查询结果。请在 CEAC 显示状态之后，复制整页文字再粘贴。' }), false;
     if (result.caseNumber !== mine.caseNumber) return setNotice({ ok: false, text: '结果里的申请编号和你保存的不一致，没有记录。' }), false;
@@ -112,12 +122,43 @@ export function Visa() {
       window.history.replaceState(null, '', '#visa');
       let text = '';
       try { text = decodeURIComponent(encoded); } catch { /* A damaged link holds no result. */ }
-      record(text);
+      record(parseResult(text));
     };
     receive();
     window.addEventListener('hashchange', receive);
     return () => window.removeEventListener('hashchange', receive);
   }, [record]);
+
+  const [checking, setChecking] = useState(false);
+  const running = useRef(false);
+  const check = useCallback(async () => {
+    const { details: mine } = current.current;
+    if (!mine || running.current) return;
+    running.current = true;
+    setChecking(true);
+    setNotice(null);
+    let error = '';
+    try {
+      const response = await fetch('/api/visa-check', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(mine),
+      });
+      const answer = await response.json();
+      if (response.ok) record(answer);
+      else error = CHECK_ERRORS[answer.error] ?? '';
+      if (!response.ok && !error) throw Error('unavailable');
+    } catch { error = '暂时查不到，请稍后再试，或用下面的方法在官网查询。'; }
+    if (error) setNotice({ ok: false, text: error });
+    running.current = false;
+    setChecking(false);
+  }, [record]);
+
+  // With the visitor's agreement, the first visit of each day checks by itself. Once Issued there is nothing left to check.
+  const autoDay = useRef('');
+  useEffect(() => {
+    if (!saved.auto || !details || editing || checkedToday || issued || autoDay.current === today) return;
+    autoDay.current = today;
+    void check();
+  }, [saved.auto, details, editing, checkedToday, issued, today, check]);
 
   // React refuses javascript: links, so the bookmark's address is set on the element itself.
   useEffect(() => {
@@ -164,7 +205,7 @@ export function Visa() {
     try {
       const access = await deriveAccess(typed);
       const remote = await unseal(access, await callStore('read', access));
-      store({ details: null, history: remote.history, words: typed, mask: remote.mask });
+      store({ ...BLANK, history: remote.history, words: typed, mask: remote.mask });
       setTypedWords(''); setEditing(false); setNotice(null);
     } catch (error) {
       const status = (error as { status?: number }).status;
@@ -226,7 +267,7 @@ export function Visa() {
 
       {editing && <form className="visa-form" onSubmit={save} noValidate>
         <h2>签证信息</h2>
-        <p className="visa-lead">护照号和申请编号只保存在这台设备的浏览器里，不会上传到本网站。适用于非移民签证（B1/B2、F、J、H、L 等）。</p>
+        <p className="visa-lead">护照号和申请编号只保存在这台设备的浏览器里。只有自动查询时才会经本站服务器转交给 CEAC，服务器不保存。适用于非移民签证（B1/B2、F、J、H、L 等）。</p>
         <div className="visa-fields">
           {field('location', '面签地点', '按 CEAC 的英文写法，可以从列表里选', { list: 'visa-posts' })}
           <datalist id="visa-posts">{POSTS.map(post => <option key={post} value={post} />)}</datalist>
@@ -241,7 +282,7 @@ export function Visa() {
         <h3 className="visa-how-title">保存后怎么追踪</h3>
         <ol className="visa-how">
           <li>信息只需填一次，以后打开这个页面都在。</li>
-          <li>每天从这里打开 CEAC 查一次。验证码要你自己输入，所以页面不会自动查询。</li>
+          <li>点「自动查询」，页面会替你识别验证码并取回状态。也可以自己去 CEAC 官网查。</li>
           <li>结果会加入状态记录。和上次不同时，页面会标出更新并新增一条。</li>
         </ol>
       </form>}
@@ -271,9 +312,14 @@ export function Visa() {
 
         {(!issued || keepChecking) && details && <section className="visa-section">
           <h2>{checkedToday ? '再查一次' : '查询今天的状态'}</h2>
-          <p className="visa-lead">状态不会自动更新，因为 CEAC 要求本人输入验证码。每天在官网查一次并把结果带回来，它会加入下面的状态记录，和上次不同时页面会标出更新。</p>
+          <p className="visa-lead">自动查询会把申请编号、护照号和姓氏经本站服务器发给 CEAC，并自动识别验证码。服务器不保存这些信息。</p>
           <div className="visa-actions">
-            <a className="visa-primary" href={CEAC_URL} target="_blank" rel="noopener noreferrer">打开 CEAC 查询 <ArrowUpRight size={18} aria-hidden="true" /></a>
+            <button className="visa-primary" type="button" disabled={checking} onClick={() => void check()}>{checking ? '正在查询…' : '自动查询'}</button>
+            <label className="visa-auto"><input type="checkbox" checked={saved.auto} onChange={event => store({ ...current.current, auto: event.target.checked })} /> 每天第一次打开页面时自动查</label>
+          </div>
+          <h3 className="visa-how-title">自动查询不可用时，在官网查</h3>
+          <div className="visa-actions">
+            <a className="visa-secondary" href={CEAC_URL} target="_blank" rel="noopener noreferrer">打开 CEAC 查询 <ArrowUpRight size={18} aria-hidden="true" /></a>
           </div>
           <div className="visa-ways">
             <div>
@@ -292,7 +338,7 @@ export function Visa() {
               </div>
               <label htmlFor="visa-paste">看到状态后，全选并复制整页文字，粘贴到这里：</label>
               <textarea id="visa-paste" rows={4} value={pasted} onChange={event => setPasted(event.target.value)} />
-              <button type="button" disabled={!pasted.trim()} onClick={() => { if (record(pasted)) setPasted(''); }}>记录结果</button>
+              <button type="button" disabled={!pasted.trim()} onClick={() => { if (record(parseResult(pasted))) setPasted(''); }}>记录结果</button>
             </div>
           </div>
         </section>}
