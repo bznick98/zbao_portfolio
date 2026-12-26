@@ -38,6 +38,10 @@
 .visa-bookmark { border-style: dashed; cursor: grab; }
 .visa-page :is(a, button, input, textarea, summary):focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
 
+.visa-how-title { margin-top: 2.5rem; }
+.visa-how { max-width: 44rem; padding-left: 1.3rem; list-style: decimal; }
+.visa-how li + li { margin-top: .35rem; }
+
 .visa-ways { display: grid; gap: 2.25rem 3.5rem; margin-top: 2.25rem; }
 .visa-ways > div > * + * { margin-top: .8rem; }
 .visa-ways label { display: block; }

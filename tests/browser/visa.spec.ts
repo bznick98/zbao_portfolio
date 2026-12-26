@@ -7,7 +7,9 @@ const result = (status: string, updated: string) => `NONIMMIGRANT VISA APPLICATI
 test('saves details on the device, records pasted results and keeps history after a reload', async ({ page }) => {
   const sent: string[] = [];
   page.on('request', request => sent.push(request.url() + (request.postData() ?? '')));
-  await page.goto('/#visa');
+  await page.goto('/#about');
+  await page.getByRole('button', { name: 'Open menu' }).click();
+  await page.getByRole('link', { name: 'Visa', exact: true }).click();
   await page.getByRole('button', { name: '保存信息' }).click();
   await expect(page.locator('#visa-passport')).toHaveAttribute('aria-invalid', 'true');
   await page.getByLabel('DS-160 申请编号').fill('aa00test01');

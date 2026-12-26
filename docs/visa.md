@@ -1,6 +1,6 @@
 # Visa: US visa status log
 
-`/#visa` keeps a daily log of a nonimmigrant visa case from [CEAC](https://ceac.state.gov/CEACStatTracker/Status.aspx?App=NIV). It is not in the menu.
+`/#visa` keeps a daily log of a nonimmigrant visa case from [CEAC](https://ceac.state.gov/CEACStatTracker/Status.aspx?App=NIV).
 
 The visitor saves the interview post, DS-160 number, passport number and surname. They look the case up on CEAC in their own browser and type its CAPTCHA. The result comes back in one of two ways:
 

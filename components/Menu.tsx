@@ -40,7 +40,7 @@ export const Menu: React.FC<MenuProps> = ({ isDarkMode }) => {
         </button>
 
         <div className="flex flex-col items-center gap-5 md:gap-7 text-center">
-          {['Home', 'About', 'Blog', 'Poe', 'House'].map((item) => (
+          {['Home', 'About', 'Blog', 'Poe', 'House', 'Visa'].map((item) => (
             <a
               href={`#${item.toLowerCase()}`}
               key={item}

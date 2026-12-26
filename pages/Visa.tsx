@@ -165,12 +165,18 @@ export function Visa() {
           <button className="visa-primary" type="submit">保存信息</button>
           {details && <button type="button" onClick={() => { setDraft(details); setErrors({}); setEditing(false); }}>取消</button>}
         </div>
+        <h3 className="visa-how-title">保存后怎么追踪</h3>
+        <ol className="visa-how">
+          <li>信息只需填一次，以后打开这个页面都在。</li>
+          <li>每天从这里打开 CEAC 查一次。验证码要你自己输入，所以页面不会自动查询。</li>
+          <li>结果会加入状态记录。和上次不同时，页面会标出更新并新增一条。</li>
+        </ol>
       </form>}
 
       {details && !editing && <>
         <section className="visa-section">
           <h2>{checkedToday ? '再查一次' : '查询今天的状态'}</h2>
-          <p className="visa-lead">CEAC 要求本人输入验证码，所以查询在官网完成，结果会记录到这里。</p>
+          <p className="visa-lead">状态不会自动更新，因为 CEAC 要求本人输入验证码。每天在官网查一次并把结果带回来，它会加入下面的状态记录，和上次不同时页面会标出更新。</p>
           <div className="visa-actions">
             <a className="visa-primary" href={CEAC_URL} target="_blank" rel="noopener noreferrer">打开 CEAC 查询 <ArrowUpRight size={18} aria-hidden="true" /></a>
           </div>
