@@ -43,7 +43,7 @@ export function LiveHouse() {
             <h1 className="livehouse-name">LiveHouse</h1>
             <label htmlFor="livehouse-password" className="house-sr-only">Password / 访问密码</label>
             <div className="house-password-row">
-              <input id="livehouse-password" ref={input} type="password" autoComplete="current-password"
+              <input id="livehouse-password" ref={input} type="password" inputMode="numeric" autoComplete="current-password"
                 value={password} onChange={e => setPassword(e.target.value)} required maxLength={128} disabled={busy}
                 aria-invalid={passwordError || undefined} aria-describedby={error ? 'livehouse-error' : undefined} placeholder="Password" />
               <button type="submit" className="house-enter" disabled={busy || !password} aria-label="Open LiveHouse">
