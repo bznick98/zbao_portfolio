@@ -5,7 +5,7 @@
 - **[Home](https://zbao.art/#home)** opens the photography gallery. Select a photo to see it at a larger size.
 - **[About](https://zbao.art/#about)** collects my introduction, recent updates, experience, education and patent work.
 - **[Blog](https://zbao.art/#blog)** contains project articles with figures, measurements and links to code. The bilateral image enhancement article also includes my UCLA capstone paper.
-- **[Poe](https://zbao.art/#poe)** is an interactive divination experience. **[House](https://zbao.art/#house)** opens a password-gated Three.js walkthrough. See the [House guide](docs/house.md) for controls, model imports and access details.
+- **[Poe](https://zbao.art/#poe)** is an interactive divination experience. **[LiveHouse](https://zbao.art/#livehouse)** opens a password-gated home that you can walk through and rearrange. See the [LiveHouse guide](docs/livehouse.md).
 
 ## Run locally
 

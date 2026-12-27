@@ -10,7 +10,7 @@ const Eye = lazy(() => import('./components/Eye').then(module => ({ default: mod
 const About = lazy(() => import('./pages/About').then(module => ({ default: module.About })));
 const Blog = lazy(() => import('./pages/Blog').then(module => ({ default: module.Blog })));
 const Poe = lazy(() => import('./pages/Poe').then(module => ({ default: module.Poe })));
-const House = lazy(() => import('./pages/House').then(module => ({ default: module.House })));
+const LiveHouse = lazy(() => import('./pages/LiveHouse').then(module => ({ default: module.LiveHouse })));
 
 const App: React.FC = () => {
   const [hash, setHash] = useState(() => window.location.hash);
@@ -18,9 +18,12 @@ const App: React.FC = () => {
   const post = posts.find(entry => hash === `#blog/${entry.slug}`);
   const pages: Record<string, string> = {
     '#about': 'About', '#profile': 'About', '#contact': 'About',
-    '#blog': 'Blog', '#poe': 'Poe', '#house': 'House',
+    '#blog': 'Blog', '#poe': 'Poe', 
+    // #house is the page's earlier address.
+    '#livehouse': 'LiveHouse', '#house': 'LiveHouse',
   };
   const currentPage = hash.startsWith('#blog/') ? 'Blog' : (pages[hash] ?? 'Home');
+  const fullScreen = currentPage === 'LiveHouse';
 
   useEffect(() => {
     const change = () => startTransition(() => setHash(window.location.hash));
@@ -49,7 +52,7 @@ const App: React.FC = () => {
       case 'About': return <About />;
       case 'Blog': return <Blog post={post} />;
       case 'Poe': return <Poe />;
-      case 'House': return <House isDarkMode={isDarkMode} />;
+      case 'LiveHouse': return <LiveHouse />;
       default: return <Home />;
     }
   };
@@ -103,9 +106,9 @@ const App: React.FC = () => {
       `}</style>
 
       <div className="app-theme min-h-screen" data-theme={isDarkMode ? 'dark' : 'light'}>
-        {currentPage !== 'House' && <Menu isDarkMode={isDarkMode} />}
+        {!fullScreen && <Menu isDarkMode={isDarkMode} />}
 
-        {currentPage !== 'House' && <div className="fixed top-4 right-4 z-50 flex items-center gap-2">
+        {!fullScreen && <div className="fixed top-4 right-4 z-50 flex items-center gap-2">
           <button
             type="button"
             onClick={handleThemeToggle}
@@ -126,7 +129,7 @@ const App: React.FC = () => {
           </button>
         </div>}
 
-        {isEyeEnabled && currentPage !== 'House' && (
+        {isEyeEnabled && !fullScreen && (
           <div className="pointer-events-none fixed top-6 left-1/2 z-50 -translate-x-1/2">
             <Suspense fallback={null}><Eye className="h-28 w-28 md:h-36 md:w-36" /></Suspense>
           </div>
@@ -137,7 +140,7 @@ const App: React.FC = () => {
             {renderPage()}
           </Suspense>
         </main>
-        {currentPage !== 'House' && (
+        {!fullScreen && (
           <footer className="portfolio-footer">
             <a href="#home">Zongnan Bao</a>
             <SocialLinks />
@@ -145,7 +148,7 @@ const App: React.FC = () => {
         )}
       </div>
 
-      {isThemeTransitioning && currentPage !== 'House' && <div className="theme-transition-flash" aria-hidden="true" />}
+      {isThemeTransitioning && !fullScreen && <div className="theme-transition-flash" aria-hidden="true" />}
     </div>
   );
 };

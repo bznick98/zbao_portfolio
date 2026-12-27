@@ -1,6 +1,6 @@
 # Developing pages and features
 
-This guide covers how the site fits together and what conventions a new page should follow. For content-only edits (posts, About, gallery) see the [README](../README.md). House and Coffee have their own guides: [docs/house.md](house.md) and [docs/coffee-chat.md](coffee-chat.md).
+This guide covers how the site fits together and what conventions a new page should follow. For content-only edits (posts, About, gallery) see the [README](../README.md). LiveHouse and Coffee have their own guides: [docs/livehouse.md](livehouse.md) and [docs/coffee-chat.md](coffee-chat.md).
 
 ## Layout of the repository
 
@@ -10,12 +10,11 @@ This guide covers how the site fits together and what conventions a new page sho
 | `pages/` | One component per routed page. A page may own a stylesheet (`pages/<name>.css`) |
 | `components/` | Shared UI: `Menu`, `SocialLinks`, `PhotoViewer`, `Eye`, `CalendarDate`, and feature components |
 | `data/`, `content/posts/` | Typed data (`posts.ts`, `gallery.ts`) and Markdown articles |
-| `public/` | Static files served as-is (`/blog/…`, `/gallery/…`, `/house-viewer/…`) |
+| `public/` | Static files served as-is (`/blog/…`, `/gallery/…`, `/livehouse/…`) |
 | `theme.css`, `portfolio.css` | Tailwind theme tokens and the shared portfolio stylesheet |
 | `api/` | Vercel serverless functions. `server/` holds their shared logic and the local Vite middleware |
-| `lib/` | House encryption, release and submission helpers; the gallery's Unsplash, layout and rotation logic (`gallery*.mjs`) |
-| `scripts/` | House import scripts, browser checks and build-time gallery preparation |
-| `house-viewer/` | Website-specific adapters copied into `public/house-viewer/` by `npm run house:import`. Don't edit the published copy directly |
+| `lib/` | LiveHouse encryption and unlocking; the gallery's Unsplash, layout and rotation logic (`gallery*.mjs`) |
+| `scripts/` | LiveHouse import and build-time gallery preparation |
 | `tests/` | Node unit tests (`*.test.mjs`) and Playwright browser tests (`tests/browser/`) |
 
 Pages that exist but aren't routed: `pages/Coffee.tsx` (hidden on purpose, see its guide).
@@ -33,7 +32,7 @@ Routing is a hash router in `App.tsx`; there is no router library.
 3. Add `'Name'` to the item list in `components/Menu.tsx` if it should appear in the menu. Leave it out for an unlisted page.
 4. `document.title` becomes `<Name> — Zongnan Bao` automatically.
 
-Lazy-load every page except Home so the gallery stays small. Fullscreen experiences (like House) can hide the shared menu, toggles and footer by extending the `currentPage !== 'House'` conditions in `App.tsx`.
+Lazy-load every page except Home so the gallery stays small. Fullscreen experiences (like LiveHouse) can hide the shared menu, toggles and footer by extending `fullScreen` in `App.tsx`.
 
 ## Visual style
 
@@ -66,7 +65,7 @@ Prefer `currentColor` with `color-mix()` for borders, rules and hover fills (as 
 
 1. **Tailwind utility classes** for one-off layout and spacing in a component.
 2. **`portfolio.css`** for classes shared by more than one page (`writing-page`, `portfolio-title`, `post-*`, footer).
-3. **`pages/<name>.css`**, imported by that page, for a page with its own substantial visual system (Coffee, House).
+3. **`pages/<name>.css`**, imported by that page, for a page with its own substantial visual system (Coffee, LiveHouse).
 
 Avoid adding new `<style>` blocks or inline `style={{…}}` except for values computed at runtime (such as an aspect ratio CSS variable). Tailwind only scans `App.tsx`, `pages/` and `components/` (see `theme.css`); classes written elsewhere aren't generated.
 
@@ -82,7 +81,7 @@ Avoid adding new `<style>` blocks or inline `style={{…}}` except for values co
 - Put content in `data/` as typed objects, not hard-coded inside JSX, when it may change or is listed.
 - Put images in `public/<area>/` as `.webp`, and reference them with root-relative URLs (`/blog/…`).
 - Never commit credentials. `.env.local` is ignored; document new variables in an `.env.*.example` file and the relevant guide.
-- Never commit unencrypted House source material (PDFs, photos, Blender files, models). See [docs/house.md](house.md).
+- Never commit unencrypted home source material (PDFs, photos, Blender files, models, LiveHouse builds). See [docs/livehouse.md](livehouse.md).
 
 ## Checks
 
