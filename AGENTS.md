@@ -6,4 +6,4 @@ After confirmation, push to the approved feature branch and open or update the a
 
 # Conventions
 
-Follow [docs/development.md](docs/development.md) for structure, adding pages, styling, dark mode and checks. Run `npm run check` before requesting confirmation. House work also follows [docs/house.md](docs/house.md); never commit unencrypted House source material or credentials.
+Follow [docs/development.md](docs/development.md) for structure, adding pages, styling, dark mode and checks. Run `npm run check` before requesting confirmation. LiveHouse work also follows [docs/livehouse.md](docs/livehouse.md); never commit unencrypted home source material or credentials.

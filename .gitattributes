@@ -1,2 +1,1 @@
-public/house-viewer/vendor/** linguist-vendored -whitespace
-public/house-viewer/**/*.bin binary
+public/livehouse/*.bin binary
